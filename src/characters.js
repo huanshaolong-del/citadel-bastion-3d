@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { createShieldMesh } from './models.js';
+import { createShieldMesh, createWarbandHelmet } from './models.js';
 
 const MODEL_FILES = {
   viking: './models/viking.glb',
@@ -11,16 +11,25 @@ const MODEL_FILES = {
   barbarian: './models/barbarian.glb',
 };
 
-// Crisp Warband/Bannerlord Blinn-Phong + 1024px normalMap + selective metallic specular & sky reflection on plate armor!
+const SPEC_FILES = {
+  viking: './textures/spec_viking.webp',
+  knight: './textures/spec_knight.webp',
+  warrior: './textures/spec_warrior.webp',
+  archer: './textures/spec_archer.webp',
+  barbarian: './textures/spec_barbarian.webp',
+};
+
+// Pixel-accurate SpecularMap drives metal vs matte: skin/fur/wool = 100% matte, steel/buckles/plate = crisp metallic gleam!
 const FACTION_TINTS = {
-  def_hero:    { color: 0xf7f9fc, spec: 0xdbe6f2, shine: 72, refl: 0.30 },
-  def_nord:    { color: 0xedf1f7, spec: 0x9aa8b8, shine: 42, refl: 0.0 },
-  def_archer:  { color: 0xedf2ee, spec: 0x525754, shine: 16, refl: 0.0 },
-  atk_levy:    { color: 0xf0e9e2, spec: 0x4c4640, shine: 14, refl: 0.0 },
-  atk_shield:  { color: 0xf2e8e4, spec: 0x8e8c8a, shine: 36, refl: 0.0 },
-  atk_berserk: { color: 0xf2e7e0, spec: 0x6e6258, shine: 24, refl: 0.0 },
-  atk_knight:  { color: 0xeae2e2, spec: 0xd4dee8, shine: 68, refl: 0.28 },
-  atk_boss:    { color: 0xfff0d8, spec: 0xffe4ad, shine: 76, refl: 0.34 },
+  def_hero:    { color: 0xf7f9fc, spec: 0xf0f6ff, shine: 78, refl: 0.34 },
+  def_nord:    { color: 0xf4f6f9, spec: 0xdce6f2, shine: 62, refl: 0.14 },
+  def_knight:  { color: 0xf2f5fa, spec: 0xe6effa, shine: 72, refl: 0.28 },
+  def_archer:  { color: 0xf2f5f2, spec: 0xc2c8c4, shine: 42, refl: 0.0 },
+  atk_levy:    { color: 0xf2ece6, spec: 0xc8c0b8, shine: 46, refl: 0.0 },
+  atk_shield:  { color: 0xf4eee8, spec: 0xd6d0ca, shine: 56, refl: 0.12 },
+  atk_berserk: { color: 0xf3ece6, spec: 0xcac2ba, shine: 48, refl: 0.0 },
+  atk_knight:  { color: 0xf4efef, spec: 0xebe6e6, shine: 74, refl: 0.30, useRedKnightMap: true },
+  atk_boss:    { color: 0xfff5e4, spec: 0xffe9b8, shine: 82, refl: 0.36, useRedKnightMap: true },
 };
 
 const _qParent = new THREE.Quaternion();
@@ -57,11 +66,39 @@ function _applyCharRot(bone, root, rx, ry, rz) {
   bone.quaternion.premultiply(_qParent).premultiply(_qDelta).premultiply(_qParentInv);
 }
 
+function _clenchFists(bones) {
+  // Curl Mixamo finger bones inward into solid weapon/shield fists (eliminates stiff flat T-pose palms!)
+  const fingers = ['Index', 'Middle', 'Ring', 'Pinky'];
+  for (const side of ['Right', 'Left']) {
+    const sgn = side === 'Right' ? 1 : -1;
+    for (const f of fingers) {
+      for (const seg of ['1', '2', '3']) {
+        const b = bones[`${side}Hand${f}${seg}`];
+        if (b) {
+          b.rotation.z += sgn * (seg === '1' ? 0.85 : 0.95);
+          b.rotation.x += 0.25;
+        }
+      }
+    }
+    const th1 = bones[`${side}HandThumb1`];
+    const th2 = bones[`${side}HandThumb2`];
+    if (th1) th1.rotation.z -= sgn * 0.45;
+    if (th2) th2.rotation.z -= sgn * 0.55;
+  }
+}
+
 export async function loadCharacterLibrary(onProgress) {
   const loader = new GLTFLoader();
+  const texLoader = new THREE.TextureLoader();
   const entries = Object.entries(MODEL_FILES);
   const templates = {};
   let loaded = 0;
+
+  // Load crimson Imperial Knight albedo variant (CRITICAL: flipY = false to match glTF top-left UVs!)
+  const redKnightMap = texLoader.load('./textures/knight_red_albedo.webp');
+  redKnightMap.flipY = false;
+  redKnightMap.colorSpace = THREE.SRGBColorSpace;
+  redKnightMap.anisotropy = 2;
 
   await Promise.all(
     entries.map(async ([key, url]) => {
@@ -98,10 +135,17 @@ export async function loadCharacterLibrary(onProgress) {
         }
       }
 
+      // Load pixel-accurate SpecularMap baked from raw 2048px metallicRoughness (flipY = false for glTF UVs!)
+      const specTex = texLoader.load(SPEC_FILES[key]);
+      specTex.flipY = false;
+      specTex.anisotropy = 2;
+
       templates[key] = {
         scene: gltf.scene,
         clips,
         baseMat,
+        specTex,
+        redKnightMap: key === 'knight' ? redKnightMap : null,
         normScale,
         yOffset,
         invBindQ,
@@ -119,12 +163,15 @@ function _getFactionMaterial(tmpl, tintKey, skyReflectTex) {
   if (tmpl.matCache[tintKey]) return tmpl.matCache[tintKey];
   const cfg = FACTION_TINTS[tintKey] || FACTION_TINTS.atk_shield;
   const src = tmpl.baseMat;
+  const albedo = (cfg.useRedKnightMap && tmpl.redKnightMap) ? tmpl.redKnightMap : (src?.map || null);
 
-  // High-speed 1024px Blinn-Phong with full diffuse + normalMap + metallic plate reflections (8x faster than PMREM cubeUV!)
+  // Authentic Warband shading: 1024px UV-clean diffuse + 512px normalMap + pixel-accurate SpecularMap!
+  // Skin/fur/cloth stay 100% matte while forged steel armor & buckles catch gleaming sky reflections!
   const mat = new THREE.MeshPhongMaterial({
-    map: src?.map || null,
+    map: albedo,
     normalMap: src?.normalMap || null,
-    normalScale: new THREE.Vector2(1.15, 1.15),
+    normalScale: new THREE.Vector2(1.1, 1.1),
+    specularMap: tmpl.specTex || null,
     color: new THREE.Color(cfg.color),
     specular: new THREE.Color(cfg.spec),
     shininess: cfg.shine,
@@ -151,31 +198,25 @@ function _buildWeaponMesh(assets, kind) {
     const pole = new THREE.Mesh(geos.halberdPole, mats.woodDark);
     pole.position.set(0, 0.42, 0.04);
     g.add(pole);
-
     const head = new THREE.Mesh(geos.halberdHead, mats.steelBright);
     head.position.set(0, 1.40, 0.04);
     g.add(head);
-
     const spike = new THREE.Mesh(geos.halberdSpike, mats.steelBright);
     spike.position.set(0, 1.74, 0.04);
     g.add(spike);
-
     g.rotation.x = 0.62;
   } else if (kind === 'axe') {
     const haft = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.022, 1.04, 7), mats.woodDark);
     haft.position.set(0, 0.34, 0);
     g.add(haft);
-
     const blade = new THREE.Mesh(geos.axeBlade, mats.steelBright);
     blade.position.set(0.01, 0.77, 0);
     g.add(blade);
-
     g.rotation.x = 0.88;
   } else if (kind === 'crossbow') {
     const stock = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.072, 0.76), mats.woodBow);
     stock.position.set(0, 0.02, 0.24);
     g.add(stock);
-
     const prod = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.018, 0.76, 7), mats.steelBright);
     prod.rotation.z = Math.PI * 0.5;
     prod.position.set(0, 0.045, 0.55);
@@ -184,43 +225,63 @@ function _buildWeaponMesh(assets, kind) {
     const bow = new THREE.Mesh(geos.bowCurve, mats.woodBow);
     bow.position.set(0, 0.04, 0.26);
     g.add(bow);
-
     const str = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 1.06, 4), mats.horn);
     str.position.set(0, 0.04, 0.21);
     g.add(str);
   } else {
-    // Authentic European Arming Sword: diamond-section forged steel blade, crossguard & leather grip
     const blade = new THREE.Mesh(geos.swordBlade, mats.steelBright);
     blade.position.set(0, 0.05, 0);
     g.add(blade);
-
     const guard = new THREE.Mesh(geos.swordGuard, mats.iron);
     guard.position.set(0, 0.04, 0);
     g.add(guard);
-
     const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.018, 0.19, 6), mats.leatherDark);
     hilt.position.set(0, -0.06, 0);
     g.add(hilt);
-
     g.rotation.x = 1.02;
   }
-
   return g;
 }
 
+let _unitSerial = 0;
+
 export function createHumanWarrior(charLib, assets, { side, kind = '', type = '', role = 'melee', isHero = false, isBoss = false, hasShield = false }) {
+  const uid = _unitSerial++;
   let modelKey = 'warrior';
   let tintKey = 'atk_shield';
+  let helmStyle = null;
+
   if (side === 'def') {
-    if (isHero && role !== 'ranged') { modelKey = 'knight'; tintKey = 'def_hero'; }
-    else if (role === 'ranged') { modelKey = 'archer'; tintKey = 'def_archer'; }
-    else { modelKey = 'viking'; tintKey = 'def_nord'; }
+    if (isHero && role !== 'ranged') {
+      modelKey = 'knight'; tintKey = 'def_hero';
+      // Hero Rolf stays bareheaded/commanding or wears royal steel open spangenhelm
+      helmStyle = 'nord_spangen';
+    } else if (role === 'ranged') {
+      modelKey = 'archer'; tintKey = 'def_archer';
+      if (kind === 'crossbow') helmStyle = 'kettle'; // Classic Warband Rhodok Sharpshooter Kettle Hat!
+    } else if (role === 'halberd') {
+      // Mix gleaming Royal Blue plate sergeants with Nord heavy halberdiers for rich Warband squad variety!
+      if (uid % 2 === 0) { modelKey = 'knight'; tintKey = 'def_knight'; helmStyle = 'great_helm'; }
+      else { modelKey = 'viking'; tintKey = 'def_nord'; helmStyle = 'nord_spangen'; }
+    } else {
+      modelKey = 'viking'; tintKey = 'def_nord';
+      if (uid % 3 !== 0) helmStyle = 'nord_spangen'; // 67% Spangenhelm + 33% fierce bearded Nord Huscarls!
+    }
   } else {
-    if (isBoss) { modelKey = 'knight'; tintKey = 'atk_boss'; }
-    else if (type === 'knight') { modelKey = 'knight'; tintKey = 'atk_knight'; }
-    else if (type === 'berserker') { modelKey = 'barbarian'; tintKey = 'atk_berserk'; }
-    else if (type === 'levy') { modelKey = 'warrior'; tintKey = 'atk_levy'; }
-    else { modelKey = 'warrior'; tintKey = 'atk_shield'; }
+    if (isBoss) {
+      modelKey = 'knight'; tintKey = 'atk_boss'; helmStyle = 'warlord';
+    } else if (type === 'knight') {
+      modelKey = 'knight'; tintKey = 'atk_knight'; helmStyle = 'great_helm';
+    } else if (type === 'berserker') {
+      modelKey = 'barbarian'; tintKey = 'atk_berserk';
+      if (uid % 4 === 0) helmStyle = 'nord_spangen';
+    } else if (type === 'levy') {
+      modelKey = 'warrior'; tintKey = 'atk_levy';
+      if (uid % 2 === 0) helmStyle = 'kettle';
+    } else {
+      modelKey = 'warrior'; tintKey = 'atk_shield';
+      helmStyle = uid % 3 === 0 ? 'nord_spangen' : 'kettle';
+    }
   }
 
   const tmpl = charLib[modelKey];
@@ -242,13 +303,15 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
   });
   root.add(model);
 
-  // Grounded soft contact shadow blob under warrior's boots!
+  // Grounded soft contact shadow blob under warrior's boots
   const shadowDecal = new THREE.Mesh(assets.geos.shadowDisc, assets.mats.shadowBlob);
   shadowDecal.position.y = 0.03;
   shadowDecal.scale.setScalar(scale);
   root.add(shadowDecal);
 
   const bones = _collectBones(model);
+  _clenchFists(bones);
+
   const mixer = new THREE.AnimationMixer(model);
   const walkAction = tmpl.clips.walk ? mixer.clipAction(tmpl.clips.walk) : null;
   const runAction = tmpl.clips.run ? mixer.clipAction(tmpl.clips.run) : null;
@@ -261,7 +324,12 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
   const headSock = bones.Head ? _createBoneSocket(bones.Head, tmpl.invBindQ.Head) : null;
   const backSock = bones.Spine02 ? _createBoneSocket(bones.Spine02, tmpl.invBindQ.Spine02) : null;
 
-  // Equip 3D Rimmed Battle-Scarred War-Shield cleanly IN FRONT of forearm/hand fingertips (zero hand clipping!)
+  // Mount authentic forged-steel 3D Warband medieval helmet onto Head bone!
+  if (helmStyle && headSock) {
+    headSock.add(createWarbandHelmet(assets, helmStyle));
+  }
+
+  // Equip 3D Battle-Scarred War-Shield cleanly IN FRONT of forearm/hand fingertips (zero hand clipping!)
   let shieldMesh = null;
   if (hasShield && leftForeSock) {
     shieldMesh = createShieldMesh(assets, side === 'def');
@@ -289,7 +357,7 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
     rightHandSock.add(_buildWeaponMesh(assets, wepKind));
   }
 
-  // Sculpted Woven Cloaks ONLY on Heroes, Warlords & Heavy Knights + Subtle Fitted Collar Sash on Troops!
+  // Sculpted Woven Cloaks ONLY on Heroes, Warlords & Heavy Knights + Subtle Fitted Collar Sash on Troops
   let cloakMesh = null;
   if (backSock) {
     const isCaped = isHero || isBoss || type === 'knight';
@@ -303,16 +371,7 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
       cloakMesh.position.set(0, -0.26, -0.20);
       cloakMesh.rotation.x = 0.14;
       backSock.add(cloakMesh);
-
-      // Tarnished brass shoulder clasps anchoring the cloak
-      for (const cx of [-0.14, 0.14]) {
-        const clasp = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.016, 8), assets.mats.gold);
-        clasp.rotation.x = Math.PI * 0.5;
-        clasp.position.set(cx, 0.18, 0.09);
-        backSock.add(clasp);
-      }
-    } else {
-      // Subtle weathered cloth faction scarf/mantle tucked around shoulders (clean, zero cardboard planks!)
+    } else if (modelKey !== 'knight') {
       const scarf = new THREE.Mesh(
         assets.geos.sashCollar,
         side === 'def' ? assets.mats.bannerBlue : assets.mats.bannerRed
@@ -322,16 +381,6 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
       scarf.scale.set(1.08, 0.92, 0.72);
       backSock.add(scarf);
     }
-  }
-
-  // Gilded/Crimson Crest Plume on Warlords & Heroes for unmistakable commander presence!
-  if ((isBoss || (isHero && side === 'def' && role !== 'ranged')) && headSock) {
-    const crest = new THREE.Mesh(
-      new THREE.BoxGeometry(0.045, 0.16, 0.28),
-      isBoss ? assets.mats.capeCrimson : assets.mats.capeGold
-    );
-    crest.position.set(0, 0.21, -0.02);
-    headSock.add(crest);
   }
 
   mixer.update(Math.random() * 1.4);

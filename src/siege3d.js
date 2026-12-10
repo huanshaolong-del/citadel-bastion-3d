@@ -28,8 +28,8 @@ export class Siege3DGame {
     this.onHitMarker = callbacks.onHitMarker || (() => {});
     this.onHudUpdate = callbacks.onHudUpdate || (() => {});
 
-    // Three.js WebGL Renderer (crisp Bannerlord/Warband PBR + PMREM sky reflections + fast shadows)
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+    // Three.js WebGL Renderer (crisp Bannerlord/Warband Blinn-Phong + SpecularMap + zero-GPU pause freeze!)
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
     const gl = this.renderer.getContext();
     const dbg = gl?.getExtension('WEBGL_debug_renderer_info');
     const gpuStr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
@@ -40,6 +40,7 @@ export class Siege3DGame {
     this.renderer.shadowMap.type = THREE.BasicShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.18;
+    this._pauseDirty = true;
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2(0x4b5158, 0.0074);
@@ -744,7 +745,10 @@ export class Siege3DGame {
     this._updateCameraAndViewmodel(uiDt);
 
     if (this.paused) {
-      this._renderFrame();
+      if (this._pauseDirty) {
+        this._pauseDirty = false;
+        this._renderFrame();
+      }
       return;
     }
 

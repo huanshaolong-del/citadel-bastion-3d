@@ -195,14 +195,14 @@ window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT') return;
   game.keys.add(e.code);
   if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') game.zooming = true;
-  else if (e.key === '1') setCam('fp');
-  else if (e.key === '2') setCam('breach');
-  else if (e.key === '3') setCam('tower');
-  else if (e.key === '4') setCam('field');
+  else if (e.key === '1') { setCam('fp'); game._pauseDirty = true; }
+  else if (e.key === '2') { setCam('breach'); game._pauseDirty = true; }
+  else if (e.key === '3') { setCam('tower'); game._pauseDirty = true; }
+  else if (e.key === '4') { setCam('field'); game._pauseDirty = true; }
   else if (e.key.toLowerCase() === 'q') { audio.unlock(); game.triggerVolley(); }
   else if (e.key.toLowerCase() === 'e') { audio.unlock(); game.triggerBoilingOil(); }
   else if (e.key.toLowerCase() === 'h') app.classList.toggle('cinema');
-  else if (e.key === ' ') { e.preventDefault(); game.paused = !game.paused; }
+  else if (e.key === ' ') { e.preventDefault(); game.paused = !game.paused; game._pauseDirty = true; }
 });
 
 window.addEventListener('keyup', (e) => {

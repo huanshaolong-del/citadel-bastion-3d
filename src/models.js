@@ -435,6 +435,103 @@ export function createShieldMesh(assets, isDefender) {
   return g;
 }
 
+// ==================== 4 AUTHENTIC 3D MOUNT & BLADE: WARBAND MEDIEVAL HELMETS ====================
+let _helmGeoCache = null;
+function _getHelmGeos() {
+  if (_helmGeoCache) return _helmGeoCache;
+  // 1. Conical Nordic Spangenhelm skullcap (LatheGeometry)
+  const spangenPts = [
+    new THREE.Vector2(0.132, 0.00),
+    new THREE.Vector2(0.136, 0.03),
+    new THREE.Vector2(0.128, 0.09),
+    new THREE.Vector2(0.095, 0.145),
+    new THREE.Vector2(0.042, 0.178),
+    new THREE.Vector2(0.001, 0.192),
+  ];
+  // 2. Classic Warband Rhodok/Imperial Wide-Brimmed Steel Kettle Hat
+  const kettlePts = [
+    new THREE.Vector2(0.225, -0.02),
+    new THREE.Vector2(0.175, 0.015),
+    new THREE.Vector2(0.134, 0.045),
+    new THREE.Vector2(0.126, 0.105),
+    new THREE.Vector2(0.090, 0.155),
+    new THREE.Vector2(0.035, 0.178),
+    new THREE.Vector2(0.001, 0.185),
+  ];
+  // 3. Medieval Heavy Knight Closed Steel Great Helm / Barrel Helm
+  const greatPts = [
+    new THREE.Vector2(0.140, -0.10),
+    new THREE.Vector2(0.146, -0.02),
+    new THREE.Vector2(0.144, 0.08),
+    new THREE.Vector2(0.130, 0.155),
+    new THREE.Vector2(0.075, 0.182),
+    new THREE.Vector2(0.001, 0.188),
+  ];
+  _helmGeoCache = {
+    spangen: new THREE.LatheGeometry(spangenPts, 14),
+    kettle: new THREE.LatheGeometry(kettlePts, 16),
+    great: new THREE.LatheGeometry(greatPts, 14),
+    browBand: new THREE.TorusGeometry(0.134, 0.012, 6, 16),
+    nasal: new THREE.BoxGeometry(0.026, 0.115, 0.020),
+    visorSlit: new THREE.BoxGeometry(0.175, 0.022, 0.026),
+    crossV: new THREE.BoxGeometry(0.022, 0.22, 0.018),
+    crossH: new THREE.BoxGeometry(0.21, 0.020, 0.018),
+    aventail: new THREE.CylinderGeometry(0.128, 0.148, 0.13, 12, 1, true, Math.PI * 0.28, Math.PI * 1.44),
+    plume: new THREE.BoxGeometry(0.042, 0.16, 0.29),
+    visorMat: new THREE.MeshBasicMaterial({ color: 0x090808 }),
+  };
+  return _helmGeoCache;
+}
+
+export function createWarbandHelmet(assets, style = 'nord_spangen') {
+  const { mats } = assets;
+  const h = _getHelmGeos();
+  const g = new THREE.Group();
+
+  if (style === 'kettle') {
+    const shell = new THREE.Mesh(h.kettle, mats.iron);
+    g.add(shell);
+    g.position.set(0, 0.095, -0.008);
+  } else if (style === 'great_helm' || style === 'warlord') {
+    const isBoss = style === 'warlord';
+    const shell = new THREE.Mesh(h.great, isBoss ? mats.steelBright : mats.iron);
+    g.add(shell);
+    const slit = new THREE.Mesh(h.visorSlit, h.visorMat);
+    slit.position.set(0, 0.045, 0.138);
+    g.add(slit);
+    const trimMat = isBoss ? mats.gold : mats.steelBright;
+    const cv = new THREE.Mesh(h.crossV, trimMat);
+    cv.position.set(0, 0.015, 0.144);
+    g.add(cv);
+    const ch = new THREE.Mesh(h.crossH, trimMat);
+    ch.position.set(0, 0.045, 0.144);
+    g.add(ch);
+    if (isBoss) {
+      const plume = new THREE.Mesh(h.plume, mats.capeCrimson);
+      plume.position.set(0, 0.23, -0.015);
+      g.add(plume);
+    }
+    g.position.set(0, 0.088, 0.005);
+  } else {
+    // Classic Nordic Spectacle / Nasal Spangenhelm + rear mail aventail!
+    const dome = new THREE.Mesh(h.spangen, mats.steelBright);
+    g.add(dome);
+    const band = new THREE.Mesh(h.browBand, mats.iron);
+    band.rotation.x = Math.PI * 0.5;
+    band.position.y = 0.012;
+    g.add(band);
+    const nasal = new THREE.Mesh(h.nasal, mats.steelBright);
+    nasal.position.set(0, -0.045, 0.136);
+    g.add(nasal);
+    const mail = new THREE.Mesh(h.aventail, mats.iron);
+    mail.position.set(0, -0.055, -0.005);
+    g.add(mail);
+    g.position.set(0, 0.098, -0.006);
+  }
+
+  return g;
+}
+
 // ==================== FORTRESS, LADDERS & MEDIEVAL SIEGE CAMP ====================
 
 export function buildFortress(scene, assets) {
