@@ -1,41 +1,45 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { createShieldMesh, createWarbandHelmet } from './models.js';
+import { createShieldMesh, createWarbandHelmet, createArrowMesh } from './models.js';
+import { createCombatAnimator } from './combatAnims.js';
 
 const MODEL_FILES = {
   viking: './models/viking.glb',
   knight: './models/armored-knight.glb',
-  warrior: './models/leather-armor-warrior.glb',
-  archer: './models/hooded-rogue.glb',
+  female_knight: './models/female-knight.glb',
+  king: './models/king.glb',
   barbarian: './models/barbarian.glb',
+  villager: './models/medieval-villager.glb',
+  archer: './models/hooded-rogue.glb',
+  warrior: './models/leather-armor-warrior.glb',
 };
 
 const SPEC_FILES = {
   viking: './textures/spec_viking.webp',
   knight: './textures/spec_knight.webp',
-  warrior: './textures/spec_warrior.webp',
-  archer: './textures/spec_archer.webp',
+  female_knight: './textures/spec_female_knight.webp',
+  king: './textures/spec_king.webp',
   barbarian: './textures/spec_barbarian.webp',
+  villager: './textures/spec_villager.webp',
+  archer: './textures/spec_archer.webp',
+  warrior: './textures/spec_warrior.webp',
 };
 
-// Pixel-accurate SpecularMap drives metal vs matte: skin/fur/wool = 100% matte, steel/buckles/plate = crisp metallic gleam!
+// Pixel-accurate SpecularMap drives metal vs matte: skin/fur/wool = 100% matte, steel/plate/crowns = crisp metallic gleam!
 const FACTION_TINTS = {
-  def_hero:    { color: 0xf7f9fc, spec: 0xf0f6ff, shine: 78, refl: 0.34 },
-  def_nord:    { color: 0xf4f6f9, spec: 0xdce6f2, shine: 62, refl: 0.14 },
-  def_knight:  { color: 0xf2f5fa, spec: 0xe6effa, shine: 72, refl: 0.28 },
-  def_archer:  { color: 0xf2f5f2, spec: 0xc2c8c4, shine: 42, refl: 0.0 },
-  atk_levy:    { color: 0xf2ece6, spec: 0xc8c0b8, shine: 46, refl: 0.0 },
-  atk_shield:  { color: 0xf4eee8, spec: 0xd6d0ca, shine: 56, refl: 0.12 },
-  atk_berserk: { color: 0xf3ece6, spec: 0xcac2ba, shine: 48, refl: 0.0 },
-  atk_knight:  { color: 0xf4efef, spec: 0xebe6e6, shine: 74, refl: 0.30, useRedKnightMap: true },
-  atk_boss:    { color: 0xfff5e4, spec: 0xffe9b8, shine: 82, refl: 0.36, useRedKnightMap: true },
+  def_hero:        { color: 0xf7f9fc, spec: 0xf0f6ff, shine: 78, refl: 0.34 },
+  def_hero_female: { color: 0xf8f9fc, spec: 0xfff2dc, shine: 80, refl: 0.36 },
+  def_nord:        { color: 0xf4f6f9, spec: 0xdce6f2, shine: 62, refl: 0.14 },
+  def_knight:      { color: 0xf2f5fa, spec: 0xe6effa, shine: 72, refl: 0.28 },
+  def_female:      { color: 0xf4f6fa, spec: 0xf6ecd8, shine: 76, refl: 0.32 },
+  def_archer:      { color: 0xf2f5f2, spec: 0xc2c8c4, shine: 42, refl: 0.0 },
+  atk_levy:        { color: 0xf2ece6, spec: 0xc2bab2, shine: 38, refl: 0.0 },
+  atk_shield:      { color: 0xf4eee8, spec: 0xd6d0ca, shine: 56, refl: 0.12 },
+  atk_berserk:     { color: 0xf3ece6, spec: 0xcac2ba, shine: 48, refl: 0.0 },
+  atk_knight:      { color: 0xf4efef, spec: 0xebe6e6, shine: 74, refl: 0.30, useRedKnightMap: true },
+  atk_boss:        { color: 0xfaf4ec, spec: 0xffe8c0, shine: 76, refl: 0.26 },
 };
-
-const _qParent = new THREE.Quaternion();
-const _qParentInv = new THREE.Quaternion();
-const _qDelta = new THREE.Quaternion();
-const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
 
 function _collectBones(root) {
   const map = {};
@@ -57,17 +61,8 @@ function _getWorldQuatRelativeTo(obj, ancestor) {
   return q;
 }
 
-function _applyCharRot(bone, root, rx, ry, rz) {
-  if (!bone || !bone.parent) return;
-  _qParent.copy(_getWorldQuatRelativeTo(bone.parent, root));
-  _qParentInv.copy(_qParent).invert();
-  _euler.set(rx, ry, rz, 'YXZ');
-  _qDelta.setFromEuler(_euler);
-  bone.quaternion.premultiply(_qParent).premultiply(_qDelta).premultiply(_qParentInv);
-}
-
 function _clenchFists(bones) {
-  // Curl Mixamo finger bones inward into solid weapon/shield fists (eliminates stiff flat T-pose palms!)
+  // Curl Mixamo finger bones cleanly inward (-X) around weapon hilts & shield straps!
   const fingers = ['Index', 'Middle', 'Ring', 'Pinky'];
   for (const side of ['Right', 'Left']) {
     const sgn = side === 'Right' ? 1 : -1;
@@ -75,15 +70,14 @@ function _clenchFists(bones) {
       for (const seg of ['1', '2', '3']) {
         const b = bones[`${side}Hand${f}${seg}`];
         if (b) {
-          b.rotation.z += sgn * (seg === '1' ? 0.85 : 0.95);
-          b.rotation.x += 0.25;
+          b.rotation.x -= seg === '1' ? 0.92 : 1.15;
         }
       }
     }
     const th1 = bones[`${side}HandThumb1`];
     const th2 = bones[`${side}HandThumb2`];
-    if (th1) th1.rotation.z -= sgn * 0.45;
-    if (th2) th2.rotation.z -= sgn * 0.55;
+    if (th1) { th1.rotation.x += 0.28; th1.rotation.z += sgn * 0.48; }
+    if (th2) { th2.rotation.x += 0.35; }
   }
 }
 
@@ -115,7 +109,7 @@ export async function loadCharacterLibrary(onProgress) {
           o.castShadow = false;
           o.receiveShadow = false;
           o.geometry.computeBoundingSphere();
-          if (o.geometry.boundingSphere) o.geometry.boundingSphere.radius *= 1.6;
+          if (o.geometry.boundingSphere) o.geometry.boundingSphere.radius *= 1.65;
           if (!baseMat) baseMat = o.material;
         }
       });
@@ -166,7 +160,6 @@ function _getFactionMaterial(tmpl, tintKey, skyReflectTex) {
   const albedo = (cfg.useRedKnightMap && tmpl.redKnightMap) ? tmpl.redKnightMap : (src?.map || null);
 
   // Authentic Warband shading: 1024px UV-clean diffuse + 512px normalMap + pixel-accurate SpecularMap!
-  // Skin/fur/cloth stay 100% matte while forged steel armor & buckles catch gleaming sky reflections!
   const mat = new THREE.MeshPhongMaterial({
     map: albedo,
     normalMap: src?.normalMap || null,
@@ -253,15 +246,20 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
 
   if (side === 'def') {
     if (isHero && role !== 'ranged') {
+      // Hero Companion Rolf: Royal Blue Plate Knight + open forged-steel Nord Spangenhelm!
       modelKey = 'knight'; tintKey = 'def_hero';
-      // Hero Rolf stays bareheaded/commanding or wears royal steel open spangenhelm
       helmStyle = 'nord_spangen';
+    } else if (isHero && role === 'ranged') {
+      // Hero Companion Ymira: Gilded Gothic Steel Female Knight Archer (bareheaded so copper hair & face shine!)
+      modelKey = 'female_knight'; tintKey = 'def_hero_female';
     } else if (role === 'ranged') {
       modelKey = 'archer'; tintKey = 'def_archer';
       if (kind === 'crossbow') helmStyle = 'kettle'; // Classic Warband Rhodok Sharpshooter Kettle Hat!
     } else if (role === 'halberd') {
-      // Mix gleaming Royal Blue plate sergeants with Nord heavy halberdiers for rich Warband squad variety!
-      if (uid % 2 === 0) { modelKey = 'knight'; tintKey = 'def_knight'; helmStyle = 'great_helm'; }
+      // 3-Way Elite Defender Variety: Gilded Female Royal Guard + Royal Plate Sergeant + Heavy Nord Halberdier!
+      const v = uid % 3;
+      if (v === 0) { modelKey = 'female_knight'; tintKey = 'def_female'; }
+      else if (v === 1) { modelKey = 'knight'; tintKey = 'def_knight'; helmStyle = 'great_helm'; }
       else { modelKey = 'viking'; tintKey = 'def_nord'; helmStyle = 'nord_spangen'; }
     } else {
       modelKey = 'viking'; tintKey = 'def_nord';
@@ -269,15 +267,17 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
     }
   } else {
     if (isBoss) {
-      modelKey = 'knight'; tintKey = 'atk_boss'; helmStyle = 'warlord';
+      // Enemy Siege Warlord Boss: Crowned Burgundy-Velvet & Ermine Fur Noble King (keeps his real 3D crown!)
+      modelKey = 'king'; tintKey = 'atk_boss';
     } else if (type === 'knight') {
       modelKey = 'knight'; tintKey = 'atk_knight'; helmStyle = 'great_helm';
     } else if (type === 'berserker') {
       modelKey = 'barbarian'; tintKey = 'atk_berserk';
       if (uid % 4 === 0) helmStyle = 'nord_spangen';
     } else if (type === 'levy') {
-      modelKey = 'warrior'; tintKey = 'atk_levy';
-      if (uid % 2 === 0) helmStyle = 'kettle';
+      // Imperial Peasant Levy: Authentic weathered medieval-villager militia (hooded tunic, 45% Iron Kettle Hat!)
+      modelKey = 'villager'; tintKey = 'atk_levy';
+      if (uid % 5 < 2) helmStyle = 'kettle';
     } else {
       modelKey = 'warrior'; tintKey = 'atk_shield';
       helmStyle = uid % 3 === 0 ? 'nord_spangen' : 'kettle';
@@ -286,7 +286,9 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
 
   const tmpl = charLib[modelKey];
   const root = new THREE.Group();
-  const scale = isBoss ? 1.15 : isHero ? 1.07 : 1.0;
+  // Organic soldier height & stature variance so every warrior feels like an individual human!
+  const statureVar = (isBoss || isHero) ? 1.0 : (0.96 + ((uid * 37) % 10) * 0.009);
+  const scale = (isBoss ? 1.14 : isHero ? 1.06 : 1.0) * statureVar;
 
   const model = SkeletonUtils.clone(tmpl.scene);
   model.scale.setScalar(tmpl.normScale * scale);
@@ -312,11 +314,12 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
   const bones = _collectBones(model);
   _clenchFists(bones);
 
+  // Capture clean bind-pose BEFORE AnimationMixer runs, powering our 18-bone biomechanical engine!
+  const combatAnim = createCombatAnimator(model, bones, { role, kind, isHero });
+
   const mixer = new THREE.AnimationMixer(model);
-  const walkAction = tmpl.clips.walk ? mixer.clipAction(tmpl.clips.walk) : null;
   const runAction = tmpl.clips.run ? mixer.clipAction(tmpl.clips.run) : null;
-  if (walkAction) { walkAction.play(); walkAction.setEffectiveWeight(0); }
-  if (runAction) { runAction.play(); runAction.setEffectiveWeight(0); }
+  if (runAction) { runAction.play(); runAction.setEffectiveWeight(1); }
 
   const rightHandSock = bones.RightHand ? _createBoneSocket(bones.RightHand, tmpl.invBindQ.RightHand) : null;
   const leftForeSock = bones.LeftForeArm ? _createBoneSocket(bones.LeftForeArm, tmpl.invBindQ.LeftForeArm) : null;
@@ -329,18 +332,28 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
     headSock.add(createWarbandHelmet(assets, helmStyle));
   }
 
-  // Equip 3D Battle-Scarred War-Shield cleanly IN FRONT of forearm/hand fingertips (zero hand clipping!)
+  // Equip 3D Battle-Scarred War-Shield cleanly IN FRONT of tucked forearm & fingertips (zero clipping at 1.5m!)
   let shieldMesh = null;
   if (hasShield && leftForeSock) {
     shieldMesh = createShieldMesh(assets, side === 'def');
-    shieldMesh.position.set(0.08, -0.33, 0.18);
-    shieldMesh.rotation.set(Math.PI * 0.45, 0.16, 0);
+    shieldMesh.position.set(0.08, -0.33, 0.21);
+    shieldMesh.rotation.set(Math.PI * 0.45, 0.72, 0);
     leftForeSock.add(shieldMesh);
   }
 
+  let archerArrow = null;
   if (role === 'ranged' && leftHandSock) {
     const wep = _buildWeaponMesh(assets, kind === 'crossbow' ? 'crossbow' : 'bow');
     leftHandSock.add(wep);
+
+    // Real 3D feathered arrow gripped in the archer's right draw hand while pulling bowstring!
+    if (kind !== 'crossbow' && rightHandSock) {
+      archerArrow = createArrowMesh(assets, { isPlayer: isHero, fromDefender: true });
+      archerArrow.position.set(0.02, 0.04, 0.30);
+      archerArrow.visible = false;
+      rightHandSock.add(archerArrow);
+    }
+
     if (backSock) {
       const qv = new THREE.Group();
       const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.052, 0.54, 7), assets.mats.leatherDark);
@@ -353,11 +366,15 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
       backSock.add(qv);
     }
   } else if (rightHandSock) {
-    const wepKind = (role === 'halberd' || (isHero && side === 'def')) ? 'halberd' : type === 'berserker' ? 'axe' : 'sword';
+    const wepKind = (role === 'halberd' || (isHero && side === 'def'))
+      ? 'halberd'
+      : (type === 'berserker' || (type === 'levy' && uid % 2 === 1))
+        ? 'axe'
+        : 'sword';
     rightHandSock.add(_buildWeaponMesh(assets, wepKind));
   }
 
-  // Sculpted Woven Cloaks ONLY on Heroes, Warlords & Heavy Knights + Subtle Fitted Collar Sash on Troops
+  // Sculpted Woven Cloaks on Heroes, Warlords & Heavy Knights + Subtle Fitted Collar Sash on un-hooded Troops
   let cloakMesh = null;
   if (backSock) {
     const isCaped = isHero || isBoss || type === 'knight';
@@ -371,7 +388,7 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
       cloakMesh.position.set(0, -0.26, -0.20);
       cloakMesh.rotation.x = 0.14;
       backSock.add(cloakMesh);
-    } else if (modelKey !== 'knight') {
+    } else if (modelKey !== 'knight' && modelKey !== 'female_knight' && modelKey !== 'villager' && modelKey !== 'archer') {
       const scarf = new THREE.Mesh(
         assets.geos.sashCollar,
         side === 'def' ? assets.mats.bannerBlue : assets.mats.bannerRed
@@ -386,67 +403,59 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
   mixer.update(Math.random() * 1.4);
 
   let animTick = Math.floor(Math.random() * 2);
-  let headRecoil = 0;
-  const phaseSeed = Math.random() * 6.28;
+  let simTime = Math.random() * 6.28;
 
-  function updateRig(dt, { mode = 'idle', swingAnim = 0, drawAnim = 0, shieldUp = false, isNearby = true, dead = false } = {}) {
+  function updateRig(dt, {
+    mode = 'idle',
+    swingAnim = 0,
+    drawProgress = 0,
+    releaseRecoil = 0,
+    climbPhase = 0,
+    shieldUp = false,
+    blocked = false,
+    isNearby = true,
+    dead = false,
+  } = {}) {
     shadowDecal.visible = !dead && mode !== 'climb';
     if (dead) return;
     animTick++;
     const stepDt = isNearby ? dt : (animTick % 2 === 0 ? dt * 2 : 0);
     if (stepDt <= 0) return;
 
+    simTime += stepDt;
+
+    // Only run Mixamo AnimationMixer during ground sprinting; combat/archery/ladder-climbing use our 18-bone engine!
     if (mode === 'run') {
-      if (runAction) { runAction.setEffectiveWeight(1); runAction.setEffectiveTimeScale(1.15); }
-      if (walkAction) walkAction.setEffectiveWeight(0);
-      mixer.update(stepDt);
-    } else if (mode === 'climb') {
-      if (walkAction) { walkAction.setEffectiveWeight(1); walkAction.setEffectiveTimeScale(1.25); }
-      if (runAction) runAction.setEffectiveWeight(0);
-      mixer.update(stepDt);
-    } else {
-      if (walkAction) { walkAction.setEffectiveWeight(0.15); walkAction.setEffectiveTimeScale(0.18); }
-      if (runAction) runAction.setEffectiveWeight(0);
+      if (runAction) { runAction.setEffectiveWeight(1); runAction.setEffectiveTimeScale(1.18); }
       mixer.update(stepDt);
     }
 
-    const nowSec = performance.now() * 0.001;
     if (cloakMesh) {
-      cloakMesh.rotation.x = 0.14 + Math.sin(nowSec * 3.4 + phaseSeed) * 0.06 + (mode === 'run' ? 0.14 : 0);
+      // Drape royal/knight cloaks cleanly downward with gravity when climbing sloped siege ladders!
+      const baseTilt = mode === 'climb' ? -0.34 : mode === 'run' ? 0.28 : 0.14;
+      cloakMesh.rotation.x = baseTilt + Math.sin(simTime * 3.4 + combatAnim.phaseSeed) * 0.05;
     }
 
-    const swingSin = Math.sin(swingAnim * Math.PI);
-    if (role === 'ranged') {
-      _applyCharRot(bones.LeftArm, model, -1.25, 0.15, 0);
-      _applyCharRot(bones.RightArm, model, -1.18 + drawAnim * 0.48, -0.35, 0);
-      _applyCharRot(bones.RightForeArm, model, -0.55 - drawAnim * 0.45, 0, 0);
-    } else if (mode === 'climb') {
-      const climbPhase = Math.sin(nowSec * 8.0 + phaseSeed);
-      if (shieldUp) {
-        _applyCharRot(bones.LeftArm, model, -1.05, -0.24, 0);
-        _applyCharRot(bones.LeftForeArm, model, -0.52, 0, 0);
-      } else {
-        _applyCharRot(bones.LeftArm, model, -1.15 + climbPhase * 0.36, 0, 0);
-        _applyCharRot(bones.LeftForeArm, model, -0.45, 0, 0);
-      }
-      _applyCharRot(bones.RightArm, model, -0.92 - climbPhase * 0.28 - swingSin * 0.95, 0, 0);
-      _applyCharRot(bones.RightForeArm, model, -0.42 - swingSin * 0.35, 0, 0);
-    } else {
-      if (shieldUp) {
-        _applyCharRot(bones.LeftArm, model, -0.95, -0.30, 0);
-        _applyCharRot(bones.LeftForeArm, model, -0.64, 0, 0);
-      }
-      if (mode === 'idle' || swingAnim > 0.01) {
-        const idleBreath = Math.sin(nowSec * 2.1 + phaseSeed) * 0.05;
-        _applyCharRot(bones.RightArm, model, -0.55 + idleBreath - swingSin * 1.45, 0.12, 0);
-        _applyCharRot(bones.RightForeArm, model, -0.38 - swingSin * 0.45, 0, 0);
-      }
+    if (archerArrow) {
+      archerArrow.visible = drawProgress > 0.08 && releaseRecoil < 0.25;
     }
 
-    if (headRecoil > 0.01) {
-      headRecoil = Math.max(0, headRecoil - dt * 2.8);
-      if (bones.Head) _applyCharRot(bones.Head, model, -headRecoil, 0, 0);
-    }
+    combatAnim.updateAlive(stepDt, {
+      mode,
+      swingAnim,
+      drawProgress,
+      releaseRecoil,
+      climbPhase,
+      shieldUp,
+      blocked,
+      time: simTime,
+    });
+  }
+
+  function updateDeath(dt, settled) {
+    if (archerArrow) archerArrow.visible = false;
+    shadowDecal.visible = false;
+    return combatAnim.updateDeath(dt, settled);
   }
 
   return {
@@ -459,7 +468,9 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
     torso: backSock || root,
     shieldMesh,
     shadowDecal,
-    triggerHeadSnap() { headRecoil = 0.72; },
+    triggerHeadSnap() { combatAnim.triggerStagger(true); },
+    triggerStagger(isHead = false) { combatAnim.triggerStagger(isHead); },
     updateRig,
+    updateDeath,
   };
 }

@@ -229,7 +229,7 @@ export class Siege3DGame {
     }
 
     // 4. West & East Elevated Flanking Watchtower Crossfire Archers & Companion Ymira!
-    this._spawnDefender('hero_ranged', -FORTRESS.TOWER_X + 2.6, FORTRESS.TOWER_HEIGHT + 0.24, 1.4, 'west_tower', '神射·雅米拉');
+    this._spawnDefender('hero_ranged', -FORTRESS.TOWER_X + 2.6, FORTRESS.TOWER_HEIGHT + 0.24, 1.4, 'west_tower', '女爵神射·雅米拉');
     for (const side of [-1, 1]) {
       const tx = side * FORTRESS.TOWER_X;
       for (let i = 0; i < 5; i++) {
@@ -266,7 +266,7 @@ export class Siege3DGame {
       cooldown: kind === 'hero_ranged' ? 0.72 : kind === 'archer' ? 1.15 : kind === 'crossbow' ? 1.65 : 0.85,
       atkCd: rand(0.1, 1.1),
       swingAnim: 0,
-      drawAnim: 0,
+      releaseRecoil: 0,
       downTimer: 0,
       stride: rand(0, 6.28),
     });
@@ -334,11 +334,13 @@ export class Siege3DGame {
       this.onLog('⚔ 无尽守城开始：弓箭无限！按住左键拉弓爆头，或切 2 号机位挂机看戏！', 'event');
     }
 
-    // Immediate dramatic climbing & marching vanguard on frame 1!
-    for (let i = 0; i < 38; i++) {
+    // Immediate dramatic climbing & marching vanguard on frame 1 (including 1 crowned Siege Warlord!)
+    for (let i = 0; i < 37; i++) {
       this._spawnEnemy(true);
       if (mode === 'campaign' && this.enemiesLeftToSpawn > 0) this.enemiesLeftToSpawn--;
     }
+    this._spawnEnemy(true, 'warlord');
+    if (mode === 'campaign' && this.enemiesLeftToSpawn > 0) this.enemiesLeftToSpawn--;
 
     if (!isBoot) this.audio.play('warhorn', { gain: 0.6, priority: true });
   }
@@ -457,9 +459,9 @@ export class Siege3DGame {
     }
     const spec = ENEMY_SPECS[typeKey];
 
-    // Weight 60% of attackers onto the iconic wide Center Breach Ladder!
+    // Weight 60% of attackers onto the iconic wide Center Breach Ladder (Warlord always leads the center breach!)
     const lr = Math.random();
-    const ladder = lr < 0.60 ? FORTRESS.LADDERS[1] : lr < 0.80 ? FORTRESS.LADDERS[0] : FORTRESS.LADDERS[2];
+    const ladder = spec.boss ? FORTRESS.LADDERS[1] : (lr < 0.60 ? FORTRESS.LADDERS[1] : lr < 0.80 ? FORTRESS.LADDERS[0] : FORTRESS.LADDERS[2]);
     const laneOffset = ladder.lanes === 2 ? (Math.random() < 0.5 ? -0.78 : 0.78) + rand(-0.2, 0.2) : rand(-0.32, 0.32);
 
     const rig = createHumanWarrior(this.charLib, this.assets, {
@@ -478,7 +480,14 @@ export class Siege3DGame {
 
     if (preAdvance) {
       const p = Math.random();
-      if (p < 0.34) {
+      if (spec.boss) {
+        // Place Vanguard Crowned Siege Warlord prominently on mid-center ladder leading the storm!
+        state = 'climbing';
+        climbT = 0.56;
+        x = ladder.x + 0.75;
+        y = ladder.topY * climbT;
+        z = ladder.footZ + (ladder.topZ - ladder.footZ) * climbT;
+      } else if (p < 0.34) {
         state = 'climbing';
         climbT = rand(0.08, 0.88);
         x = ladder.x + laneOffset;
@@ -654,10 +663,10 @@ export class Siege3DGame {
     // Blood explosion!
     this._spawnBloodExplosion(hitPos, arrowVel, isHead);
 
-    // Physically snap head back & embed arrow into head/torso bone sockets!
+    // Physically snap head/torso back & embed arrow into head/torso bone sockets!
+    e.rig.triggerStagger?.(isHead);
     if (meta.embedArrow) {
       if (isHead) {
-        e.rig.triggerHeadSnap?.();
         this._stickArrowIntoObject(e.rig.headGroup, hitPos, arrowVel, meta.isPlayer);
       } else {
         this._stickArrowIntoObject(e.rig.torso || e.rig.root, hitPos, arrowVel, meta.isPlayer);
@@ -708,6 +717,7 @@ export class Siege3DGame {
         rot: new THREE.Vector3(e.rig.root.rotation.x, e.rig.root.rotation.y, e.rig.root.rotation.z),
         angVel: new THREE.Vector3(rand(2.8, 6.2), rand(-3.5, 3.5), rand(-4.0, 4.0)),
         settled: false,
+        poseFrozen: false,
       });
 
       if (this.corpses.length > MAX_CORPSES) {
@@ -853,10 +863,10 @@ export class Siege3DGame {
       this.camera.position.set(-5.8 + sway, FORTRESS.WALL_HEIGHT + 2.8, 3.6);
       this.camera.lookAt(0.0, FORTRESS.WALL_HEIGHT - 1.0, 1.4);
     } else if (this.camMode === 'tower') {
-      // West Watchtower Archers Crossfire Cinema Camera
-      const sway = Math.sin(this.battleTime * 0.35) * 0.6;
-      this.camera.position.set(-28.5, FORTRESS.TOWER_HEIGHT + 2.5, 4.2 + sway);
-      this.camera.lookAt(0, FORTRESS.WALL_HEIGHT - 2.2, 4.8);
+      // West Watchtower Archers Crossfire Cinema Camera: frames Heroine Ymira & flanking bowmen drawing arrows!
+      const sway = Math.sin(this.battleTime * 0.35) * 0.45;
+      this.camera.position.set(-33.4, FORTRESS.TOWER_HEIGHT + 2.85, -2.4 + sway);
+      this.camera.lookAt(-2.0, FORTRESS.WALL_HEIGHT - 1.6, 4.4);
     } else if (this.camMode === 'field') {
       // Dramatic low-angle siege mud view looking UP at the towering fortress & raining arrow storms
       const sway = Math.sin(this.battleTime * 0.3) * 2.2;
@@ -946,26 +956,28 @@ export class Siege3DGame {
         continue;
       }
 
-      d.swingAnim = Math.max(0, d.swingAnim - dt * 4.0);
-      d.drawAnim = Math.max(0, d.drawAnim - dt * 2.2);
+      d.swingAnim = Math.max(0, d.swingAnim - dt * 2.45);
+      d.releaseRecoil = Math.max(0, d.releaseRecoil - dt * 3.2);
       d.atkCd -= dt;
 
       if (d.isRanged) {
-        // Animate real rigged ranger drawing & loosing arrows!
-        const isNearby = Math.abs(d.x - this.camera.position.x) + Math.abs(d.z - this.camera.position.z) < 42;
-        d.rig.updateRig(dt, { mode: 'idle', drawAnim: d.drawAnim, isNearby });
+        // Authentic Bow Draw -> Hold -> Loose cycle with visible 3D nocked arrow!
+        const drawWindow = d.kind === 'crossbow' ? 0.85 : 0.68;
+        const drawProgress = clamp(1 - d.atkCd / drawWindow, 0, 1);
+        const isNearby = Math.abs(d.x - this.camera.position.x) + Math.abs(d.z - this.camera.position.z) < 46;
+        d.rig.updateRig(dt, { mode: 'idle', drawProgress, releaseRecoil: d.releaseRecoil, isNearby });
         if (d.atkCd <= 0) {
           const target = this._pickEnemyTarget(d);
           if (target) {
             d.rig.root.rotation.y = Math.atan2(target.x - d.x, target.z - d.z);
             this._fireDefenderArrow(d, target, 1.0);
-            d.drawAnim = 1.0;
+            d.releaseRecoil = 1.0;
             d.atkCd = d.cooldown * rand(0.82, 1.18);
           } else d.atkCd = 0.25;
         }
       } else {
-        // Melee Nord Shieldbearers / Halberdiers / Hero Rolf holding the ladder lips!
-        const isNearby = Math.abs(d.x - this.camera.position.x) + Math.abs(d.z - this.camera.position.z) < 42;
+        // Melee Nord Shieldbearers / Gilded Royal Guards / Hero Rolf holding the ladder lips!
+        const isNearby = Math.abs(d.x - this.camera.position.x) + Math.abs(d.z - this.camera.position.z) < 46;
         d.rig.updateRig(dt, { mode: 'idle', swingAnim: d.swingAnim, shieldUp: d.kind === 'shield', isNearby });
 
         if (d.atkCd <= 0) {
@@ -1015,10 +1027,10 @@ export class Siege3DGame {
       const e = this.enemies[i];
       if (e.dead) { this.enemies.splice(i, 1); continue; }
 
-      e.swingAnim = Math.max(0, e.swingAnim - dt * 4);
+      e.swingAnim = Math.max(0, e.swingAnim - dt * 2.6);
       e.atkCd -= dt;
       const lad = e.ladder;
-      const isNearby = Math.abs(e.x - this.camera.position.x) + Math.abs(e.z - this.camera.position.z) < 42;
+      const isNearby = Math.abs(e.x - this.camera.position.x) + Math.abs(e.z - this.camera.position.z) < 46;
       const shieldUp = e.hasShield && e.shieldHp > 0;
 
       if (e.state === 'marching') {
@@ -1072,7 +1084,7 @@ export class Siege3DGame {
 
         if (!blocked) {
           e.climbT = Math.min(1.0, e.climbT + (e.climbSpeed * dt) / ladderLen);
-          e.stride += dt * 5.8;
+          e.stride += dt * 6.4;
         }
 
         e.x = lad.x + e.laneOffset;
@@ -1082,7 +1094,7 @@ export class Siege3DGame {
         e.rig.root.position.set(e.x, e.y, e.z);
         e.rig.root.rotation.y = Math.PI; // facing straight into castle wall
         e.rig.root.rotation.x = -0.32;   // leaning forward into ladder slope
-        e.rig.updateRig(dt, { mode: blocked ? 'idle' : 'climb', swingAnim: e.swingAnim, shieldUp, isNearby });
+        e.rig.updateRig(dt, { mode: 'climb', blocked, climbPhase: e.stride, swingAnim: e.swingAnim, shieldUp, isNearby });
 
         if (e.climbT >= 0.99 && !this._findDefenderNear(e.x, e.z, 2.0)) {
           e.state = 'fighting';
@@ -1129,6 +1141,7 @@ export class Siege3DGame {
       this.audio.play('shield_thunk', { gain: 0.28, dist: Math.hypot(d.x - this.camera.position.x, d.z - this.camera.position.z), minGapMs: 120 });
       return;
     }
+    d.rig.triggerStagger?.(false);
     d.hp -= Math.max(4, Math.round(dmg * 0.55));
     if (d.hp <= 0) {
       if (d.isHero) {
@@ -1243,27 +1256,32 @@ export class Siege3DGame {
   }
 
   _stepCorpsesAndParticles(dt) {
-    // Ragdoll-style tumbling plunge off siege ladders!
+    // Dynamic Mid-Air Ragdoll Flail -> Natural Slumped Corpse Pose!
     for (const c of this.corpses) {
-      if (c.settled) continue;
-      if (c.rig.shadowDecal) c.rig.shadowDecal.visible = false;
-      c.pos.addScaledVector(c.vel, dt);
-      c.vel.y -= GRAVITY * dt;
-      c.rot.addScaledVector(c.angVel, dt);
-      if (c.pos.y <= 0.26) {
-        c.pos.y = 0.26;
-        if (Math.abs(c.vel.y) > 4.0) {
-          c.vel.y = -c.vel.y * 0.22;
-          c.vel.x *= 0.45;
-          c.vel.z *= 0.45;
-          c.angVel.multiplyScalar(0.4);
-        } else {
-          c.settled = true;
-          c.rot.x = Math.PI * 0.5;
+      if (c.settled && c.poseFrozen) continue;
+      if (!c.settled) {
+        if (c.rig.shadowDecal) c.rig.shadowDecal.visible = false;
+        c.pos.addScaledVector(c.vel, dt);
+        c.vel.y -= GRAVITY * dt;
+        c.rot.addScaledVector(c.angVel, dt);
+        if (c.pos.y <= 0.26) {
+          c.pos.y = 0.26;
+          if (Math.abs(c.vel.y) > 4.0) {
+            c.vel.y = -c.vel.y * 0.22;
+            c.vel.x *= 0.45;
+            c.vel.z *= 0.45;
+            c.angVel.multiplyScalar(0.4);
+          } else {
+            c.settled = true;
+            c.rot.x = Math.PI * 0.5;
+          }
         }
+        c.rig.root.position.copy(c.pos);
+        c.rig.root.rotation.set(c.rot.x, c.rot.y, c.rot.z);
       }
-      c.rig.root.position.copy(c.pos);
-      c.rig.root.rotation.set(c.rot.x, c.rot.y, c.rot.z);
+      if (c.rig.updateDeath && !c.rig.updateDeath(dt, c.settled)) {
+        c.poseFrozen = true;
+      }
     }
 
     // Billowing Blood Mist Sprites (shared pooled opacity steps)

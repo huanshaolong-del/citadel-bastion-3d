@@ -17,11 +17,14 @@ const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
 
 // UV-SEAM-SAFE simplification (ZERO 'Permissive' UV tearing!) + pixel-accurate SpecularMap + Warband color grading!
 const targets = [
-  { key: 'viking',    file: 'viking.glb',                targetTris: 14500 },
-  { key: 'knight',    file: 'armored-knight.glb',        targetTris: 12500 },
-  { key: 'barbarian', file: 'barbarian.glb',             targetTris: 9400 },
-  { key: 'archer',    file: 'hooded-rogue.glb',          targetTris: 5800 },
-  { key: 'warrior',   file: 'leather-armor-warrior.glb', targetTris: 5800 },
+  { key: 'viking',        file: 'viking.glb',                targetTris: 14500 },
+  { key: 'knight',        file: 'armored-knight.glb',        targetTris: 12500 },
+  { key: 'female_knight', file: 'female-knight.glb',         targetTris: 13000, uvWeight: 1.5, maxErr: 0.26 },
+  { key: 'king',          file: 'king.glb',                  targetTris: 10500 },
+  { key: 'barbarian',     file: 'barbarian.glb',             targetTris: 9400 },
+  { key: 'villager',      file: 'medieval-villager.glb',     targetTris: 7800 },
+  { key: 'archer',        file: 'hooded-rogue.glb',          targetTris: 5800 },
+  { key: 'warrior',       file: 'leather-armor-warrior.glb', targetTris: 5800 },
 ];
 
 async function bakeSpecularFromMR(mrBuf, outPath) {
@@ -107,6 +110,43 @@ async function gradeAlbedo(baseBuf, mrBuf, key) {
       redKnightOut[o] = kr;
       redKnightOut[o + 1] = kg;
       redKnightOut[o + 2] = kb;
+    } else if (key === 'female_knight') {
+      // Weather fluted gothic plate slightly so specular highlights pop & naturalize skin tone
+      const maxC = Math.max(r, g, b), minC = Math.min(r, g, b);
+      if (maxC > 160 && maxC - minC < 30) {
+        r = Math.round(r * 0.87);
+        g = Math.round(g * 0.89);
+        b = Math.round(b * 0.93);
+      } else if (r > 172 && g > 105 && r - b > 36 && metal < 0.3) {
+        r = Math.round(r * 0.89);
+        g = Math.round(g * 0.86);
+        b = Math.round(b * 0.84);
+      }
+    } else if (key === 'villager') {
+      // Shift olive-green peasant hood/capelet -> weathered Imperial crimson-oxblood levy wool; keep suede & linen!
+      if (((g > r + 4 && g > b + 12) || (g >= r * 0.88 && g > b * 1.48 && r < 128)) && g > 42 && metal < 0.35) {
+        const lum = Math.max(r, g);
+        r = Math.min(255, Math.round(lum * 1.06));
+        g = Math.round(lum * 0.34);
+        b = Math.round(lum * 0.28);
+      } else if (r > 168 && g > 98 && r - b > 38 && metal < 0.3) {
+        // Naturalize bright peach peasant skin into gritty sun-weathered complexion
+        r = Math.round(r * 0.84);
+        g = Math.round(g * 0.82);
+        b = Math.round(b * 0.80);
+      }
+    } else if (key === 'king') {
+      // Slightly weather blinding pure-white ermine fur cape & pale face for gritty overcast sunlight!
+      const maxC = Math.max(r, g, b), minC = Math.min(r, g, b);
+      if (r > 200 && g > 195 && b > 190 && maxC - minC < 26 && metal < 0.3) {
+        r = Math.round(r * 0.88);
+        g = Math.round(g * 0.86);
+        b = Math.round(b * 0.82);
+      } else if (r > 175 && g > 120 && r - b > 30 && metal < 0.3) {
+        r = Math.round(r * 0.88);
+        g = Math.round(g * 0.84);
+        b = Math.round(b * 0.81);
+      }
     } else if (key === 'warrior') {
       // Naturalize overly bright salmon skin on leather-armor warrior & deepen rivets
       if (r > 170 && g > 100 && r - b > 38 && metal < 0.3) {
@@ -149,7 +189,9 @@ async function gradeAlbedo(baseBuf, mrBuf, key) {
   return webpBuf;
 }
 
-for (const { key, file, targetTris } of targets) {
+const onlyKeys = process.argv.slice(2);
+for (const { key, file, targetTris, uvWeight = 3.0, maxErr = 0.14 } of targets) {
+  if (onlyKeys.length > 0 && !onlyKeys.includes(key)) continue;
   const inPath = path.join(RAW_DIR, file);
   const outPath = path.join(OUT_DIR, file);
   console.log(`Optimizing ${file} (UV-seam-safe <= ${targetTris} tris, 1024px graded albedo + SpecularMap)...`);
@@ -180,7 +222,7 @@ for (const { key, file, targetTris } of targets) {
 
   await doc.transform(dedup(), weld());
 
-  // UV-SEAM-SAFE Meshopt simplification (weighted TEXCOORD_0 = [3.0, 3.0], ZERO 'Permissive' tearing!)
+  // UV-SEAM-SAFE Meshopt simplification (weighted TEXCOORD_0, ZERO 'Permissive' tearing!)
   for (const mesh of doc.getRoot().listMeshes()) {
     for (const prim of mesh.listPrimitives()) {
       const idxAcc = prim.getIndices();
@@ -193,7 +235,7 @@ for (const { key, file, targetTris } of targets) {
         const pos = new Float32Array(posAcc.getArray());
         const uv = new Float32Array(uvAcc.getArray());
         const [outIdx, err] = MeshoptSimplifier.simplifyWithAttributes(
-          idx, pos, 3, uv, 2, [3.0, 3.0], null, targetTris * 3, 0.14, []
+          idx, pos, 3, uv, 2, [uvWeight, uvWeight], null, targetTris * 3, maxErr, []
         );
         idxAcc.setArray(outIdx);
         compactPrimitive(prim);

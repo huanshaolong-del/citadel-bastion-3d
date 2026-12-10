@@ -477,6 +477,8 @@ function _getHelmGeos() {
     crossV: new THREE.BoxGeometry(0.022, 0.22, 0.018),
     crossH: new THREE.BoxGeometry(0.21, 0.020, 0.018),
     aventail: new THREE.CylinderGeometry(0.128, 0.148, 0.13, 12, 1, true, Math.PI * 0.28, Math.PI * 1.44),
+    cheekGuard: new THREE.BoxGeometry(0.022, 0.092, 0.068),
+    finial: new THREE.ConeGeometry(0.018, 0.055, 6),
     plume: new THREE.BoxGeometry(0.042, 0.16, 0.29),
     visorMat: new THREE.MeshBasicMaterial({ color: 0x090808 }),
   };
@@ -491,6 +493,10 @@ export function createWarbandHelmet(assets, style = 'nord_spangen') {
   if (style === 'kettle') {
     const shell = new THREE.Mesh(h.kettle, mats.iron);
     g.add(shell);
+    const band = new THREE.Mesh(h.browBand, mats.steelBright);
+    band.rotation.x = Math.PI * 0.5;
+    band.position.y = 0.042;
+    g.add(band);
     g.position.set(0, 0.095, -0.008);
   } else if (style === 'great_helm' || style === 'warlord') {
     const isBoss = style === 'warlord';
@@ -513,9 +519,12 @@ export function createWarbandHelmet(assets, style = 'nord_spangen') {
     }
     g.position.set(0, 0.088, 0.005);
   } else {
-    // Classic Nordic Spectacle / Nasal Spangenhelm + rear mail aventail!
+    // Classic Bannerlord/Warband Sturgian Spangenhelm + nasal bar + riveted cheek-guards + mail aventail!
     const dome = new THREE.Mesh(h.spangen, mats.steelBright);
     g.add(dome);
+    const finial = new THREE.Mesh(h.finial, mats.iron);
+    finial.position.y = 0.21;
+    g.add(finial);
     const band = new THREE.Mesh(h.browBand, mats.iron);
     band.rotation.x = Math.PI * 0.5;
     band.position.y = 0.012;
@@ -523,6 +532,12 @@ export function createWarbandHelmet(assets, style = 'nord_spangen') {
     const nasal = new THREE.Mesh(h.nasal, mats.steelBright);
     nasal.position.set(0, -0.045, 0.136);
     g.add(nasal);
+    for (const s of [-1, 1]) {
+      const cheek = new THREE.Mesh(h.cheekGuard, mats.iron);
+      cheek.position.set(s * 0.118, -0.045, 0.052);
+      cheek.rotation.set(0.08, s * 0.35, s * -0.14);
+      g.add(cheek);
+    }
     const mail = new THREE.Mesh(h.aventail, mats.iron);
     mail.position.set(0, -0.055, -0.005);
     g.add(mail);
