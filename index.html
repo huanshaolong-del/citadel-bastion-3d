@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>骑砍守城3D · 铁壁孤城</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2L4 7v9c0 7.5 5.1 12.6 12 14 6.9-1.4 12-6.5 12-14V7L16 2z' fill='%23234a8a' stroke='%23e5b85c' stroke-width='2.2'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="viewport"></canvas>
+
+    <!-- Loading Overlay for Rigged 3D Humanoid Warriors -->
+    <div id="loading-overlay" style="position:fixed;inset:0;z-index:100;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:radial-gradient(circle at center,#26201a 0%,#120f0c 100%);color:#ece2cc;transition:opacity .45s ease">
+      <div style="font-size:24px;font-weight:800;letter-spacing:2px;color:#e7c178;text-shadow:0 2px 12px #000">铁壁孤城 3D · 骑砍守城</div>
+      <div style="font-size:13px;color:#c8bfa9" id="loading-text">正在加载 3D 真人骨骼战士模型 (0%)...</div>
+      <div style="width:280px;height:8px;background:rgba(255,255,255,0.1);border:1px solid rgba(215,175,100,0.45);border-radius:99px;overflow:hidden">
+        <div id="loading-bar" style="width:8%;height:100%;background:linear-gradient(90deg,#9c6c22,#f2ca74);transition:width .2s ease"></div>
+      </div>
+    </div>
+
+    <!-- Mount & Blade 4-Prong Dynamic Bow Reticle -->
+    <div id="reticle">
+      <div class="ret-prong ret-top"></div>
+      <div class="ret-prong ret-bottom"></div>
+      <div class="ret-prong ret-left"></div>
+      <div class="ret-prong ret-right"></div>
+      <div class="ret-dot"></div>
+    </div>
+    <div id="hitmarker"></div>
+
+    <!-- Top Warband Bar -->
+    <header class="top-bar">
+      <div class="hud-box">
+        <span class="hud-title">铁壁孤城 3D</span>
+        <button id="btn-endless" class="btn active" type="button">无尽守城</button>
+        <button id="btn-campaign" class="btn" type="button">300守3000</button>
+        <span id="stat-def" class="hud-stat stat-blue">守军 280</span>
+        <span id="stat-atk" class="hud-stat stat-red">攻城潮 ∞</span>
+        <span id="stat-kills" class="hud-stat stat-gold">歼敌 0</span>
+        <span id="stat-gold" class="hud-stat stat-gold">💰 350</span>
+      </div>
+
+      <div class="hud-box">
+        <button class="btn active" data-cam="fp" type="button">1 第一人称拉弓</button>
+        <button class="btn" data-cam="breach" type="button">2 梯口绞肉机(挂机)</button>
+        <button class="btn" data-cam="tower" type="button">3 箭楼侧射</button>
+        <button class="btn" data-cam="field" type="button">4 城下仰拍</button>
+      </div>
+
+      <div class="hud-box">
+        <button id="btn-lock" class="btn" type="button" title="像CS/骑砍一样锁定鼠标准星，按ESC退出">🔒 锁鼠FPS</button>
+        <button id="btn-speed" class="btn" type="button">1x</button>
+        <button id="btn-mute" class="btn" type="button">🔊 音效</button>
+        <button id="btn-cinema" class="btn" type="button" title="隐藏界面纯净观战 (H)">👁 纯净看戏</button>
+      </div>
+    </header>
+
+    <!-- Classic Mount & Blade Warband Bottom-Left Combat Log -->
+    <section id="combat-log" aria-live="polite"></section>
+
+    <!-- Bottom Tactical & Reinforcement Bar -->
+    <footer class="bottom-bar">
+      <div class="hud-box">
+        <button id="btn-volley" class="btn" type="button">🏹 全军齐射 (Q)</button>
+        <button id="btn-oil" class="btn" type="button">🔥 倾倒滚油 (E)</button>
+        <button class="btn" data-recruit="archer" type="button">+长弓神射 (70💰)</button>
+        <button class="btn" data-recruit="crossbow" type="button">+破甲重弩 (95💰)</button>
+        <button class="btn" data-recruit="shield" type="button">+诺德重盾 (75💰)</button>
+        <button class="btn" data-recruit="halberd" type="button">+斩马卫 (85💰)</button>
+      </div>
+
+      <div id="control-hint" class="hint-pill">
+        <b>按住左键</b>拉弓蓄力松手狙头 · <b>按住右键/Shift</b>拉近瞄准 · <b>右键拖动</b>或点<b>锁鼠FPS</b>转视角 · <b>WASD</b>城墙走动
+      </div>
+    </footer>
+
+    <button id="btn-cinema-exit" class="btn" type="button">退出纯净观战 (H)</button>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
