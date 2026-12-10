@@ -3,9 +3,9 @@ import { FORTRESS, createAssets, buildFortress, createArrowMesh, createFirstPers
 import { createHumanWarrior } from './characters.js';
 
 const GRAVITY = 18.5;
-const MAX_ACTIVE_ENEMIES = 44;
-const MAX_CORPSES = 22;
-const MAX_STUCK_WORLD_ARROWS = 120;
+const MAX_ACTIVE_ENEMIES = 38;
+const MAX_CORPSES = 20;
+const MAX_STUCK_WORLD_ARROWS = 110;
 
 const WARLORD_NAMES = ['瓦莱里奥男爵', '卢孔统领', '加里奥斯督军', '卡拉多格悍将', '德瑟特伯爵'];
 const ENEMY_SPECS = {
@@ -28,26 +28,30 @@ export class Siege3DGame {
     this.onHitMarker = callbacks.onHitMarker || (() => {});
     this.onHudUpdate = callbacks.onHudUpdate || (() => {});
 
-    // Three.js WebGL Renderer (silky 60fps Warband rendering with crisp shadows)
+    // Three.js WebGL Renderer (crisp Bannerlord/Warband PBR + PMREM sky reflections + fast shadows)
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+    const gl = this.renderer.getContext();
+    const dbg = gl?.getExtension('WEBGL_debug_renderer_info');
+    const gpuStr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
+    const isSoftwareGL = /swiftshader|llvmpipe|software/i.test(gpuStr);
+    this.renderer.setPixelRatio(isSoftwareGL ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.3));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.BasicShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.18;
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0x52575c, 0.0085);
+    this.scene.fog = new THREE.FogExp2(0x4b5158, 0.0074);
 
     this.camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.12, 320);
     this.scene.add(this.camera);
 
-    // Lighting: Moody overcast autumn sunlight + bright slate skylight
-    const hemi = new THREE.HemisphereLight(0xd4e0ec, 0x5c4f3f, 1.55);
+    // Lighting: Moody overcast Calradian autumn skylight + golden-amber breaking sunlight
+    const hemi = new THREE.HemisphereLight(0xcddae8, 0x4d4134, 1.42);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xffe7c4, 2.35);
+    const sun = new THREE.DirectionalLight(0xffe1b8, 2.55);
     sun.position.set(-28, 42, 36);
     sun.castShadow = true;
     sun.shadow.mapSize.set(1024, 1024);
@@ -66,10 +70,13 @@ export class Siege3DGame {
     // Dedicated First-Person Viewmodel Pass (Classic Warband / CS 1.5 style: zero wall clipping!)
     this.vmScene = new THREE.Scene();
     this.vmCamera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.04, 6);
-    this.vmScene.add(new THREE.HemisphereLight(0xd8e4f0, 0x5c4c3a, 1.35));
-    const vmSun = new THREE.DirectionalLight(0xffe7c4, 1.85);
-    vmSun.position.set(1.5, 2.5, 1.8);
+    this.vmScene.add(new THREE.HemisphereLight(0xe4edf8, 0x705b46, 1.65));
+    const vmSun = new THREE.DirectionalLight(0xffe6c2, 2.1);
+    vmSun.position.set(1.5, 2.2, 2.4);
     this.vmScene.add(vmSun);
+    const vmFill = new THREE.DirectionalLight(0xb8c8de, 1.15);
+    vmFill.position.set(-1.8, 0.8, 1.6);
+    this.vmScene.add(vmFill);
     this.fpBow = createFirstPersonBow(this.assets);
     this.vmScene.add(this.fpBow.root);
 
@@ -91,9 +98,9 @@ export class Siege3DGame {
     // Camera & Player First-Person Controller
     // Modes: 'fp' (First-Person on Rampart), 'breach' (3m Close-up Meat-Grinder), 'tower' (West Archery Flank), 'field' (Looking up from Siege Mud)
     this.camMode = 'fp';
-    this.playerPos = new THREE.Vector3(-5.2, FORTRESS.WALL_HEIGHT + 2.05, -0.78);
-    this.yaw = 3.98;    // unobstructed sightline across climbing helmets & central Nord shield wall!
-    this.pitch = -0.44;
+    this.playerPos = new THREE.Vector3(-5.7, FORTRESS.WALL_HEIGHT + 2.05, -0.78);
+    this.yaw = 4.02;    // unobstructed sightline across climbing helmets & central Nord shield wall!
+    this.pitch = -0.43;
     this.targetFov = 68;
     this.zooming = false;
     this.pointerLocked = false;
@@ -144,6 +151,51 @@ export class Siege3DGame {
       this.vmCamera.updateProjectionMatrix();
       this.renderer.setSize(w, h);
     });
+  }
+
+  _bakeCalradianEnv() {
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    pmrem.compileEquirectangularShader();
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(0x525c68);
+
+    // Sky hemisphere glow + amber sun-break highlight + muddy ground bounce + warm torch accents
+    const skyBox = new THREE.Mesh(
+      new THREE.SphereGeometry(20, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0x7b8ea3, side: THREE.BackSide })
+    );
+    envScene.add(skyBox);
+
+    const groundBounce = new THREE.Mesh(
+      new THREE.SphereGeometry(19.5, 12, 8, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5),
+      new THREE.MeshBasicMaterial({ color: 0x3a3025, side: THREE.BackSide })
+    );
+    envScene.add(groundBounce);
+
+    const sunDisc = new THREE.Mesh(
+      new THREE.SphereGeometry(3.8, 12, 8),
+      new THREE.MeshBasicMaterial({ color: 0xfff0d4 })
+    );
+    sunDisc.position.set(-10, 11, 11);
+    envScene.add(sunDisc);
+
+    const cloudBreak = new THREE.Mesh(
+      new THREE.SphereGeometry(5.5, 10, 8),
+      new THREE.MeshBasicMaterial({ color: 0xc8d8ea })
+    );
+    cloudBreak.position.set(9, 12, -8);
+    envScene.add(cloudBreak);
+
+    const fireGlow = new THREE.Mesh(
+      new THREE.SphereGeometry(2.4, 8, 6),
+      new THREE.MeshBasicMaterial({ color: 0xff9844 })
+    );
+    fireGlow.position.set(-4, 2, -10);
+    envScene.add(fireGlow);
+
+    const rt = pmrem.fromScene(envScene, 0.045);
+    pmrem.dispose();
+    return rt.texture;
   }
 
   // ==================== GARRISON & FORMATION ====================
@@ -539,18 +591,20 @@ export class Siege3DGame {
       });
     }
 
-    // 2. Ballistic 3D Crimson Blood Droplets arcing through air!
-    const dropCount = isHeadshot ? 14 : 6;
+    // 2. Ballistic 3D Velocity-Aligned Arterial Crimson Blood Sprays (fine gritty splatters, never neon spheres!)
+    const dropCount = isHeadshot ? 16 : 7;
     for (let i = 0; i < dropCount; i++) {
       if (this.bloodParticles.length > 160) break;
       const m = new THREE.Mesh(this.assets.geos.bloodDrop, this.assets.mats.bloodDrop);
       m.position.copy(worldPos);
-      m.scale.setScalar(isHeadshot ? rand(0.85, 1.8) : rand(0.6, 1.15));
+      const vel = dir.clone().multiplyScalar(rand(2.2, 6.4)).add(new THREE.Vector3(rand(-2.0, 2.0), rand(1.0, 3.6), rand(-2.0, 2.0)));
+      m.scale.set(rand(0.55, 1.05), rand(0.55, 1.05), isHeadshot ? rand(0.95, 1.65) : rand(0.65, 1.15));
+      m.lookAt(worldPos.x + vel.x, worldPos.y + vel.y, worldPos.z + vel.z);
       this.scene.add(m);
       this.bloodParticles.push({
         mesh: m,
-        vel: dir.clone().multiplyScalar(rand(2.0, 6.2)).add(new THREE.Vector3(rand(-2.2, 2.2), rand(1.0, 3.8), rand(-2.2, 2.2))),
-        life: rand(0.45, 0.95),
+        vel,
+        life: rand(0.38, 0.78),
       });
     }
   }
@@ -699,14 +753,25 @@ export class Siege3DGame {
     this.volleyCd = Math.max(0, this.volleyCd - dt);
     this.oilCd = Math.max(0, this.oilCd - dt);
 
-    // Animate banners & flickering fire braziers
+    // Animate banners, flickering fire braziers, warm breach torchlights & rising atmospheric embers
     for (const b of this.animProps.banners) {
-      b.cloth.rotation.y = Math.sin(this.battleTime * 3.8 + b.phase) * 0.24;
+      b.cloth.rotation.y = Math.sin(this.battleTime * 3.6 + b.phase) * 0.22;
     }
     for (const br of this.animProps.braziers) {
       const f = 1 + Math.sin(this.battleTime * 15 + br.phase) * 0.18;
-      br.flame.scale.set(f, f * 1.1, f);
+      br.flame.scale.set(f, f * 1.12, f);
       br.glow.scale.setScalar(0.9 + Math.sin(this.battleTime * 13 + br.phase) * 0.15);
+    }
+    for (const tl of this.animProps.torchLights) {
+      tl.light.intensity = tl.baseIntensity * (0.85 + 0.15 * Math.sin(this.battleTime * 11 + tl.phase) + 0.08 * Math.sin(this.battleTime * 23 + tl.phase * 2));
+    }
+    for (const em of this.animProps.embers) {
+      em.mesh.position.y += em.vy * dt;
+      em.mesh.position.x += (em.vx + Math.sin(this.battleTime * 2.2 + em.phase) * 0.4) * dt;
+      em.mesh.position.z += 0.35 * dt;
+      if (em.mesh.position.y > FORTRESS.WALL_HEIGHT + 9.5) {
+        em.mesh.position.set(rand(-22, 22), FORTRESS.WALL_HEIGHT + 0.4, rand(-2.5, 4.5));
+      }
     }
 
     // Boiling Oil visual flame cascade
@@ -1177,6 +1242,7 @@ export class Siege3DGame {
     // Ragdoll-style tumbling plunge off siege ladders!
     for (const c of this.corpses) {
       if (c.settled) continue;
+      if (c.rig.shadowDecal) c.rig.shadowDecal.visible = false;
       c.pos.addScaledVector(c.vel, dt);
       c.vel.y -= GRAVITY * dt;
       c.rot.addScaledVector(c.angVel, dt);
@@ -1215,12 +1281,13 @@ export class Siege3DGame {
       }
     }
 
-    // Ballistic Blood Droplets
+    // Ballistic Arterial Blood Streaks (velocity-oriented!)
     for (let i = this.bloodParticles.length - 1; i >= 0; i--) {
       const bp = this.bloodParticles[i];
       bp.life -= dt;
       bp.mesh.position.addScaledVector(bp.vel, dt);
       bp.vel.y -= GRAVITY * 0.9 * dt;
+      bp.mesh.lookAt(bp.mesh.position.x + bp.vel.x, bp.mesh.position.y + bp.vel.y, bp.mesh.position.z + bp.vel.z);
       if (bp.life <= 0 || bp.mesh.position.y < 0.05) {
         this.scene.remove(bp.mesh);
         this.bloodParticles.splice(i, 1);

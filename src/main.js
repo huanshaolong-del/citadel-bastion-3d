@@ -246,8 +246,10 @@ function animate(now) {
   }
 
   const elapsed = performance.now() - frameStart;
-  if (elapsed > 50) {
-    setTimeout(() => requestAnimationFrame(animate), Math.min(180, Math.round(elapsed * 0.75)));
+  if (game.paused) {
+    setTimeout(() => requestAnimationFrame(animate), 250);
+  } else if (elapsed > 40) {
+    setTimeout(() => requestAnimationFrame(animate), Math.min(480, Math.round(elapsed * 1.45)));
   } else {
     requestAnimationFrame(animate);
   }

@@ -20,138 +20,456 @@ function loadRepeatTex(loader, url, rx, ry, isColor = true) {
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(rx, ry);
   if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 2;
   return tex;
 }
+
+function loadSingleTex(loader, url, isColor = true) {
+  const tex = loader.load(url);
+  if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 2;
+  return tex;
+}
+
+// ==================== SCULPTED 3D MEDIEVAL WEAPON & PROP GEOMETRIES ====================
+
+function createSwordBladeGeo() {
+  // Authentic diamond-cross-section tapered European arming sword blade with central ridge & point
+  const g = new THREE.BufferGeometry();
+  const baseW = 0.032, midW = 0.026, tipBaseW = 0.014;
+  const thick = 0.010, midT = 0.0085, tipBaseT = 0.005;
+  const y0 = 0.0, y1 = 0.54, y2 = 0.76, yTip = 0.90;
+
+  // Rings of 4 vertices: [+X edge, +Z ridge, -X edge, -Z ridge]
+  const pts = [
+    [baseW, y0, 0], [0, y0, thick], [-baseW, y0, 0], [0, y0, -thick],
+    [midW, y1, 0],  [0, y1, midT],  [-midW, y1, 0],  [0, y1, -midT],
+    [tipBaseW, y2, 0], [0, y2, tipBaseT], [-tipBaseW, y2, 0], [0, y2, -tipBaseT],
+    [0, yTip, 0], // apex tip (index 12)
+  ];
+  const indices = [];
+  const addQuad = (a, b, c, d) => { indices.push(a, b, c, a, c, d); };
+  for (let r = 0; r < 2; r++) {
+    const o = r * 4, n = (r + 1) * 4;
+    for (let k = 0; k < 4; k++) {
+      const k2 = (k + 1) % 4;
+      addQuad(o + k, n + k, n + k2, o + k2);
+    }
+  }
+  // Tip facets
+  for (let k = 0; k < 4; k++) {
+    const k2 = (k + 1) % 4;
+    indices.push(8 + k, 12, 8 + k2);
+  }
+  const pos = [];
+  const uv = [];
+  for (let i = 0; i < indices.length; i++) {
+    const p = pts[indices[i]];
+    pos.push(p[0], p[1], p[2]);
+    uv.push(p[0] * 8 + 0.5, p[1] * 1.1);
+  }
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.computeVertexNormals();
+  return g;
+}
+
+function createAxeBladeGeo() {
+  // Sculpted bearded Nordic / Dane battle-axe crescent blade with beveled cutting edge
+  const s = new THREE.Shape();
+  s.moveTo(-0.02, 0.045);
+  s.lineTo(0.06, 0.055);
+  s.quadraticCurveTo(0.16, 0.095, 0.21, 0.145);
+  s.quadraticCurveTo(0.245, 0.01, 0.195, -0.155);
+  s.quadraticCurveTo(0.125, -0.105, 0.06, -0.04);
+  s.lineTo(-0.02, -0.035);
+  s.closePath();
+  const geo = new THREE.ExtrudeGeometry(s, {
+    depth: 0.012,
+    bevelEnabled: true,
+    bevelThickness: 0.005,
+    bevelSize: 0.006,
+    bevelSegments: 2,
+    curveSegments: 8,
+  });
+  geo.translate(0, 0, -0.006);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createHalberdHeadGeo() {
+  // Authentic medieval halberd: flared crescent axe head + armor-piercing rear fluke/beak
+  const s = new THREE.Shape();
+  // Front crescent blade
+  s.moveTo(0.02, 0.10);
+  s.quadraticCurveTo(0.14, 0.16, 0.22, 0.22);
+  s.quadraticCurveTo(0.26, 0.0, 0.21, -0.20);
+  s.quadraticCurveTo(0.12, -0.12, 0.02, -0.08);
+  // Rear curved beak/fluke
+  s.lineTo(-0.02, -0.06);
+  s.quadraticCurveTo(-0.11, -0.05, -0.18, -0.10);
+  s.quadraticCurveTo(-0.13, 0.02, -0.02, 0.07);
+  s.closePath();
+  const geo = new THREE.ExtrudeGeometry(s, {
+    depth: 0.011,
+    bevelEnabled: true,
+    bevelThickness: 0.004,
+    bevelSize: 0.005,
+    bevelSegments: 2,
+    curveSegments: 8,
+  });
+  geo.translate(0, 0, -0.0055);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createRecurveBowGeo(scale = 1.0, radius = 0.018) {
+  // Authentic S-curve composite Warband recurve warbow limb profile
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, -0.58 * scale, -0.05 * scale),
+    new THREE.Vector3(0, -0.44 * scale, -0.11 * scale),
+    new THREE.Vector3(0, -0.22 * scale, -0.24 * scale),
+    new THREE.Vector3(0, 0, -0.27 * scale),
+    new THREE.Vector3(0, 0.22 * scale, -0.24 * scale),
+    new THREE.Vector3(0, 0.44 * scale, -0.11 * scale),
+    new THREE.Vector3(0, 0.58 * scale, -0.05 * scale),
+  ]);
+  return new THREE.TubeGeometry(curve, 24, radius, 8, false);
+}
+
+function createFeatherFletchGeo() {
+  // Tapered natural medieval goose-feather arrow vane silhouette (no ugly squares!)
+  const s = new THREE.Shape();
+  s.moveTo(0, -0.085);
+  s.lineTo(0.034, -0.065);
+  s.quadraticCurveTo(0.038, 0.01, 0.022, 0.068);
+  s.lineTo(0, 0.088);
+  s.closePath();
+  return new THREE.ShapeGeometry(s, 5);
+}
+
+function createDrapedCloakGeo() {
+  // Curved multi-segment sculpted shoulder-draped wool cloak with natural pleats (NO flat cardboard board!)
+  const segX = 8, segY = 10;
+  const geo = new THREE.PlaneGeometry(0.56, 1.02, segX, segY);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i); // +0.51 (shoulders) down to -0.51 (hem)
+    const t = (0.51 - y) / 1.02; // 0 at shoulders, 1 at hem
+    const nx = x / 0.28; // -1..1
+    // Taper narrow at shoulders, flare gently toward hem
+    const widthMult = 0.72 + t * 0.42;
+    const fx = x * widthMult;
+    // Wrap smoothly around upper back & curve outward at bottom with realistic fabric pleats!
+    const shoulderWrap = (1 - t) * (nx * nx) * 0.085;
+    const pleat = Math.sin(nx * Math.PI * 2.5) * 0.028 * (0.35 + t * 0.85);
+    const billow = -t * t * 0.14;
+    pos.setXYZ(i, fx, y, shoulderWrap + pleat + billow);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createDomedShieldFrontGeo(radius = 0.415) {
+  // Subtly curved wooden shield front disc so light wraps organically across the oak boards & heraldry
+  const geo = new THREE.CircleGeometry(radius, 24);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const rNorm = Math.min(1, Math.hypot(x, y) / radius);
+    pos.setZ(i, (1 - rNorm * rNorm) * 0.042);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createArterialDropGeo() {
+  // Elongated dark-crimson droplet teardrop oriented along +Z for velocity-aligned arterial sprays!
+  const geo = new THREE.ConeGeometry(0.020, 0.11, 5);
+  geo.rotateX(Math.PI * 0.5);
+  return geo;
+}
+
+// ==================== ASSET CREATION ====================
 
 export function createAssets() {
   const loader = new THREE.TextureLoader();
 
-  const stoneMap = loadRepeatTex(loader, './textures/stone.jpg', 10, 2.2, true);
-  const stoneBump = loadRepeatTex(loader, './textures/stone_bump.jpg', 10, 2.2, false);
+  const stoneMap = loadRepeatTex(loader, './textures/stone.webp', 10, 2.2, true);
+  const stoneNorm = loadRepeatTex(loader, './textures/stone_normal.webp', 10, 2.2, false);
 
-  const towerStoneMap = loadRepeatTex(loader, './textures/stone.jpg', 2.4, 3.0, true);
-  const towerStoneBump = loadRepeatTex(loader, './textures/stone_bump.jpg', 2.4, 3.0, false);
+  const towerStoneMap = loadRepeatTex(loader, './textures/stone.webp', 2.4, 3.0, true);
+  const towerStoneNorm = loadRepeatTex(loader, './textures/stone_normal.webp', 2.4, 3.0, false);
 
-  const woodMap = loadRepeatTex(loader, './textures/wood.jpg', 2, 2, true);
-  const woodBump = loadRepeatTex(loader, './textures/wood_bump.jpg', 2, 2, false);
+  const woodMap = loadRepeatTex(loader, './textures/wood.webp', 3, 2, true);
+  const woodNorm = loadRepeatTex(loader, './textures/wood_normal.webp', 3, 2, false);
 
-  const groundMap = loadRepeatTex(loader, './textures/ground.jpg', 22, 22, true);
+  const woodSingleMap = loadRepeatTex(loader, './textures/wood.webp', 1, 1, true);
+  const woodSingleNorm = loadRepeatTex(loader, './textures/wood_normal.webp', 1, 1, false);
 
-  const chainMap = loadRepeatTex(loader, './textures/chainmail.jpg', 1.4, 1.4, true);
-  const chainBump = loadRepeatTex(loader, './textures/chainmail_bump.jpg', 1.4, 1.4, false);
+  const groundMap = loadRepeatTex(loader, './textures/ground.webp', 26, 26, true);
 
-  const shieldEnemyTex = loader.load('./textures/shield_enemy.png');
-  shieldEnemyTex.colorSpace = THREE.SRGBColorSpace;
-  const shieldBlueTex = loader.load('./textures/shield_blue.png');
-  shieldBlueTex.colorSpace = THREE.SRGBColorSpace;
+  const steelMap = loadRepeatTex(loader, './textures/steel.webp', 1.5, 1.5, true);
+  const steelNorm = loadRepeatTex(loader, './textures/steel_normal.webp', 1.5, 1.5, false);
 
-  const skyTex = loader.load('./textures/sky.jpg');
-  skyTex.colorSpace = THREE.SRGBColorSpace;
+  const clothMap = loadRepeatTex(loader, './textures/cloth.webp', 2, 2, true);
 
-  const bloodTex = loader.load('./textures/blood_mist.png');
-  bloodTex.colorSpace = THREE.SRGBColorSpace;
+  const shieldBlueTex = loadSingleTex(loader, './textures/shield_blue.webp', true);
+  const shieldBlueNorm = loadSingleTex(loader, './textures/shield_blue_normal.webp', false);
+
+  const shieldEnemyTex = loadSingleTex(loader, './textures/shield_enemy.webp', true);
+  const shieldEnemyNorm = loadSingleTex(loader, './textures/shield_enemy_normal.webp', false);
+
+  const skyTex = loadSingleTex(loader, './textures/sky.webp', true);
+  const skyReflectTex = loadSingleTex(loader, './textures/sky_env.webp', true);
+  skyReflectTex.mapping = THREE.EquirectangularReflectionMapping;
+
+  const bloodTex = loadSingleTex(loader, './textures/blood_mist.webp', true);
+  const shadowBlobTex = loadSingleTex(loader, './textures/shadow_blob.webp', false);
+
+  // Break up distant ground tiling with organic world-space macro soil/grass tonal variation!
+  const groundMat = new THREE.MeshLambertMaterial({ map: groundMap });
+  groundMat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPosG;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWorldPosG = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPosG;')
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        float m1 = sin(vWorldPosG.x * 0.065) * cos(vWorldPosG.z * 0.055);
+        float m2 = sin((vWorldPosG.x + vWorldPosG.z) * 0.032) * cos((vWorldPosG.x - vWorldPosG.z) * 0.029);
+        float patchVar = clamp(0.84 + 0.16 * m1 + 0.14 * m2, 0.66, 1.16);
+        float mudTrail = smoothstep(22.0, 2.0, vWorldPosG.z) * 0.18;
+        diffuseColor.rgb *= (patchVar - mudTrail);`
+      );
+  };
 
   const mats = {
-    stoneWall: new THREE.MeshPhongMaterial({ map: stoneMap, bumpMap: stoneBump, bumpScale: 0.14, shininess: 8 }),
-    stoneTower: new THREE.MeshPhongMaterial({ map: towerStoneMap, bumpMap: towerStoneBump, bumpScale: 0.14, shininess: 8 }),
-    stoneDark: new THREE.MeshLambertMaterial({ map: towerStoneMap, color: 0x7a766f }),
-    wood: new THREE.MeshPhongMaterial({ map: woodMap, bumpMap: woodBump, bumpScale: 0.10, shininess: 10 }),
-    woodDark: new THREE.MeshLambertMaterial({ map: woodMap, color: 0x6e5a46 }),
-    ground: new THREE.MeshLambertMaterial({ map: groundMap }),
-    iron: new THREE.MeshPhongMaterial({ color: 0x747c88, specular: 0xb5c5d6, shininess: 48 }),
-    steelBright: new THREE.MeshPhongMaterial({ color: 0x9eaab8, specular: 0xe4eef8, shininess: 68 }),
-    gold: new THREE.MeshPhongMaterial({ color: 0xe6b550, specular: 0xffe8a3, shininess: 76 }),
-    skin: new THREE.MeshLambertMaterial({ color: 0xe0ba9c }),
-    leather: new THREE.MeshLambertMaterial({ color: 0x5c4330 }),
+    stoneWall: new THREE.MeshPhongMaterial({
+      map: stoneMap,
+      normalMap: stoneNorm,
+      normalScale: new THREE.Vector2(1.35, 1.35),
+      specular: 0x3d3a35,
+      shininess: 12,
+    }),
+    stoneTower: new THREE.MeshPhongMaterial({
+      map: towerStoneMap,
+      normalMap: towerStoneNorm,
+      normalScale: new THREE.Vector2(1.35, 1.35),
+      specular: 0x3d3a35,
+      shininess: 12,
+    }),
+    stoneDark: new THREE.MeshLambertMaterial({
+      map: towerStoneMap,
+      color: 0x86817a,
+    }),
+    wood: new THREE.MeshPhongMaterial({
+      map: woodMap,
+      normalMap: woodNorm,
+      normalScale: new THREE.Vector2(1.25, 1.25),
+      specular: 0x453b30,
+      shininess: 15,
+    }),
+    woodDark: new THREE.MeshLambertMaterial({
+      map: woodSingleMap,
+      color: 0x735c46,
+    }),
+    woodBow: new THREE.MeshPhongMaterial({
+      map: woodSingleMap,
+      normalMap: woodSingleNorm,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      color: 0x996b42,
+      specular: 0x6b543b,
+      shininess: 28,
+    }),
+    ground: groundMat,
 
-    // Faction armor materials (vivid Warband surcoats over riveted chainmail)
-    defShieldTorso: new THREE.MeshPhongMaterial({ map: chainMap, color: 0x62a4ff, emissive: 0x13305e, specular: 0x8bb6ed, shininess: 36 }),
-    defArcherTorso: new THREE.MeshLambertMaterial({ map: chainMap, color: 0x58ba8c, emissive: 0x103324 }),
-    defHeroTorso: new THREE.MeshPhongMaterial({ map: chainMap, color: 0xf0f5fc, emissive: 0x262d38, specular: 0xffffff, shininess: 72 }),
+    // Forged Medieval Metals with 512px hammered steel normal maps + tiny cached 256x128 sky reflection!
+    iron: new THREE.MeshPhongMaterial({
+      map: steelMap,
+      normalMap: steelNorm,
+      normalScale: new THREE.Vector2(0.95, 0.95),
+      color: 0x8c949e,
+      specular: 0xc2d0de,
+      shininess: 54,
+      envMap: skyReflectTex,
+      reflectivity: 0.38,
+    }),
+    steelBright: new THREE.MeshPhongMaterial({
+      map: steelMap,
+      normalMap: steelNorm,
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      color: 0xc8d2dc,
+      specular: 0xf4f8fc,
+      shininess: 88,
+      envMap: skyReflectTex,
+      reflectivity: 0.52,
+    }),
+    gold: new THREE.MeshPhongMaterial({
+      map: steelMap,
+      normalMap: steelNorm,
+      normalScale: new THREE.Vector2(0.6, 0.6),
+      color: 0xd4a64c,
+      specular: 0xffe8a8,
+      shininess: 76,
+      envMap: skyReflectTex,
+      reflectivity: 0.45,
+    }),
+    horn: new THREE.MeshPhongMaterial({
+      color: 0xd9cbb0,
+      specular: 0x8a8070,
+      shininess: 32,
+    }),
+    leather: new THREE.MeshLambertMaterial({
+      map: clothMap,
+      color: 0x523725,
+    }),
+    leatherDark: new THREE.MeshLambertMaterial({
+      map: clothMap,
+      color: 0x3a2619,
+    }),
 
-    atkLevyTorso: new THREE.MeshLambertMaterial({ map: chainMap, color: 0xe0745c, emissive: 0x3b150e }),
-    atkShieldTorso: new THREE.MeshPhongMaterial({ map: chainMap, color: 0xf25246, emissive: 0x450d0a, specular: 0xa86c64, shininess: 32 }),
-    atkKnightTorso: new THREE.MeshPhongMaterial({ map: chainMap, color: 0xb83535, emissive: 0x330a0a, specular: 0xc2cfdc, shininess: 58 }),
-    atkBossTorso: new THREE.MeshPhongMaterial({ map: chainMap, color: 0x941e1e, emissive: 0x3d0909, specular: 0xffd98a, shininess: 76 }),
+    // High-Res Battle-Scarred 3D Shields (768px RGBA + 768px tangent-space normal maps!)
+    shieldBlueFace: new THREE.MeshPhongMaterial({
+      map: shieldBlueTex,
+      normalMap: shieldBlueNorm,
+      normalScale: new THREE.Vector2(1.4, 1.4),
+      specular: 0x7a8592,
+      shininess: 34,
+      alphaTest: 0.35,
+      side: THREE.DoubleSide,
+    }),
+    shieldEnemyFace: new THREE.MeshPhongMaterial({
+      map: shieldEnemyTex,
+      normalMap: shieldEnemyNorm,
+      normalScale: new THREE.Vector2(1.4, 1.4),
+      specular: 0x7d7a76,
+      shininess: 34,
+      alphaTest: 0.35,
+      side: THREE.DoubleSide,
+    }),
 
-    shieldEnemyFace: new THREE.MeshLambertMaterial({ map: shieldEnemyTex, transparent: true, alphaTest: 0.25, side: THREE.DoubleSide }),
-    shieldBlueFace: new THREE.MeshLambertMaterial({ map: shieldBlueTex, transparent: true, alphaTest: 0.25, side: THREE.DoubleSide }),
+    // Woven Medieval Linen & Wool Cloth (fast Lambert with high-res cloth weave!)
+    bannerBlue: new THREE.MeshLambertMaterial({ map: clothMap, color: 0x2a5087, side: THREE.DoubleSide }),
+    bannerRed: new THREE.MeshLambertMaterial({ map: clothMap, color: 0x802520, side: THREE.DoubleSide }),
+    tentCanvas: new THREE.MeshLambertMaterial({ map: clothMap, color: 0xbcb099, side: THREE.DoubleSide }),
+    tentStripe: new THREE.MeshLambertMaterial({ map: loadRepeatTex(loader, './textures/tent_stripe.webp', 1, 1, true), side: THREE.DoubleSide }),
+    capeGold: new THREE.MeshLambertMaterial({ map: clothMap, color: 0xa47a30, side: THREE.DoubleSide }),
+    capeCrimson: new THREE.MeshLambertMaterial({ map: clothMap, color: 0x6f1a18, side: THREE.DoubleSide }),
+    fpBowWood: new THREE.MeshPhongMaterial({
+      map: woodSingleMap,
+      normalMap: woodSingleNorm,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      color: 0xc88e56,
+      emissive: 0x211206,
+      specular: 0x856442,
+      shininess: 36,
+    }),
 
-    bannerBlue: new THREE.MeshLambertMaterial({ color: 0x224c8f, side: THREE.DoubleSide }),
-    bannerRed: new THREE.MeshLambertMaterial({ color: 0x8f221d, side: THREE.DoubleSide }),
-    capeGold: new THREE.MeshLambertMaterial({ color: 0xc28e34, side: THREE.DoubleSide }),
-    capeCrimson: new THREE.MeshLambertMaterial({ color: 0x731414, side: THREE.DoubleSide }),
+    arrowShaft: new THREE.MeshLambertMaterial({ color: 0x8b6b43 }),
+    arrowGoldShaft: new THREE.MeshPhongMaterial({ color: 0xbc8f4c, specular: 0x665232, shininess: 22 }),
+    fletchWhite: new THREE.MeshLambertMaterial({ color: 0xdcd5c5, side: THREE.DoubleSide }),
+    fletchGold: new THREE.MeshLambertMaterial({ color: 0xbe3428, side: THREE.DoubleSide }),
+    fletchRed: new THREE.MeshLambertMaterial({ color: 0x8a221d, side: THREE.DoubleSide }),
 
-    arrowShaft: new THREE.MeshLambertMaterial({ color: 0x9c7648 }),
-    arrowGoldShaft: new THREE.MeshLambertMaterial({ color: 0xe6bf65 }),
-    fletchWhite: new THREE.MeshBasicMaterial({ color: 0xeae4d5, side: THREE.DoubleSide }),
-    fletchGold: new THREE.MeshBasicMaterial({ color: 0xffd266, side: THREE.DoubleSide }),
-    fletchRed: new THREE.MeshBasicMaterial({ color: 0xcc3a30, side: THREE.DoubleSide }),
-
-    bloodSprites: [0.95, 0.78, 0.6, 0.42, 0.24].map(
+    bloodSprites: [0.92, 0.74, 0.56, 0.38, 0.20].map(
       (op) => new THREE.SpriteMaterial({ map: bloodTex, transparent: true, depthWrite: false, opacity: op })
     ),
-    bloodDrop: new THREE.MeshBasicMaterial({ color: 0x960606 }),
-    fireCore: new THREE.MeshBasicMaterial({ color: 0xffa030 }),
-    fireGlow: new THREE.MeshBasicMaterial({ color: 0xff6218, transparent: true, opacity: 0.45 }),
+    bloodDrop: new THREE.MeshPhongMaterial({ color: 0x5c0303, specular: 0xaa2424, shininess: 64 }),
+    fireCore: new THREE.MeshBasicMaterial({ color: 0xffb444 }),
+    fireGlow: new THREE.MeshBasicMaterial({ color: 0xff5a12, transparent: true, opacity: 0.42, depthWrite: false }),
+    emberMat: new THREE.MeshBasicMaterial({ color: 0xff9d3a }),
+    shadowBlob: new THREE.MeshBasicMaterial({ map: shadowBlobTex, transparent: true, depthWrite: false, opacity: 0.68 }),
     skyMat: new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false }),
   };
 
-  // Shared lightweight geometries (instantiated cleanly across 180+ 3D soldiers)
   const geos = {
-    leg: new THREE.BoxGeometry(0.18, 0.78, 0.2),
-    torso: new THREE.BoxGeometry(0.52, 0.68, 0.30),
-    pauldron: new THREE.SphereGeometry(0.16, 7, 6),
-    head: new THREE.SphereGeometry(0.16, 8, 7),
-    helmDome: new THREE.SphereGeometry(0.185, 9, 7, 0, Math.PI * 2, 0, Math.PI * 0.62),
-    helmBrim: new THREE.CylinderGeometry(0.24, 0.27, 0.04, 10),
-    nasal: new THREE.BoxGeometry(0.035, 0.14, 0.04),
-    horn: new THREE.ConeGeometry(0.045, 0.26, 6),
-    arm: new THREE.BoxGeometry(0.14, 0.60, 0.15),
-    shieldDisc: new THREE.CircleGeometry(0.42, 16),
-    swordBlade: new THREE.BoxGeometry(0.055, 0.88, 0.02),
-    swordGuard: new THREE.BoxGeometry(0.22, 0.04, 0.05),
-    halberdPole: new THREE.CylinderGeometry(0.024, 0.026, 2.25, 6),
-    halberdBlade: new THREE.BoxGeometry(0.28, 0.42, 0.025),
-    bowCurve: new THREE.TorusGeometry(0.52, 0.026, 6, 12, Math.PI * 0.88),
-    cape: new THREE.PlaneGeometry(0.52, 0.95),
-    arrowShaft: new THREE.CylinderGeometry(0.012, 0.014, 0.95, 5),
-    arrowHead: new THREE.ConeGeometry(0.032, 0.13, 5),
-    arrowFletch: new THREE.PlaneGeometry(0.09, 0.18),
-    bloodDrop: new THREE.SphereGeometry(0.06, 5, 5),
+    shieldFront: createDomedShieldFrontGeo(0.415),
+    shieldBack: new THREE.CircleGeometry(0.405, 20),
+    shieldRim: new THREE.TorusGeometry(0.412, 0.020, 7, 24),
+    shieldBoss: new THREE.SphereGeometry(0.088, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
+    swordBlade: createSwordBladeGeo(),
+    swordGuard: new THREE.BoxGeometry(0.24, 0.028, 0.036),
+    swordPommel: new THREE.CylinderGeometry(0.028, 0.028, 0.024, 8),
+    axeBlade: createAxeBladeGeo(),
+    halberdPole: new THREE.CylinderGeometry(0.021, 0.024, 2.28, 8),
+    halberdHead: createHalberdHeadGeo(),
+    halberdSpike: new THREE.ConeGeometry(0.028, 0.38, 4),
+    bowCurve: createRecurveBowGeo(0.92, 0.017),
+    drapedCloak: createDrapedCloakGeo(),
+    sashCollar: new THREE.TorusGeometry(0.185, 0.042, 6, 14),
+    arrowShaft: new THREE.CylinderGeometry(0.010, 0.012, 0.94, 6),
+    arrowHead: new THREE.ConeGeometry(0.026, 0.135, 4),
+    arrowFletch: createFeatherFletchGeo(),
+    bloodDrop: createArterialDropGeo(),
+    shadowDisc: new THREE.PlaneGeometry(1.05, 1.05),
   };
 
-  // Pre-orient arrow geometries along +Z so lookAt works directly!
+  // Pre-orient arrow & shadow geometries
   geos.arrowShaft.rotateX(Math.PI * 0.5);
   geos.arrowHead.rotateX(Math.PI * 0.5);
   geos.arrowHead.translate(0, 0, 0.52);
+  geos.arrowFletch.rotateX(Math.PI * 0.5);
+  geos.shadowDisc.rotateX(-Math.PI * 0.5);
 
-  return { mats, geos, bloodTex, skyTex };
+  return { mats, geos, bloodTex, skyTex, skyReflectTex };
 }
+
+// ==================== 3D RIMMED WAR-SHIELD BUILDER (2 draw calls: domed normal-mapped shield + 3D iron umbo boss!) ====================
+export function createShieldMesh(assets, isDefender) {
+  const { mats, geos } = assets;
+  const g = new THREE.Group();
+
+  const front = new THREE.Mesh(geos.shieldFront, isDefender ? mats.shieldBlueFace : mats.shieldEnemyFace);
+  g.add(front);
+
+  const boss = new THREE.Mesh(geos.shieldBoss, mats.iron);
+  boss.rotation.x = Math.PI * 0.5;
+  boss.position.z = 0.036;
+  g.add(boss);
+
+  return g;
+}
+
+// ==================== FORTRESS, LADDERS & MEDIEVAL SIEGE CAMP ====================
 
 export function buildFortress(scene, assets) {
   const { mats } = assets;
-  const animProps = { banners: [], braziers: [] };
+  const animProps = { banners: [], braziers: [], torchLights: [], embers: [] };
 
-  // 1. Overcast Dramatic Warband Sky Dome
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(220, 24, 16), mats.skyMat);
+  // 1. Overcast Dramatic Calradian Sky Dome
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(220, 32, 20), mats.skyMat);
   sky.position.y = -18;
   scene.add(sky);
 
-  // 2. Muddy Churned Siege Battlefield Terrain
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(280, 280, 1, 1), mats.ground);
+  // 2. Muddy Churned Siege Battlefield Terrain (400x400 extends seamlessly under the 360 mountain horizon ring!)
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400, 1, 1), mats.ground);
   ground.rotation.x = -Math.PI * 0.5;
   ground.receiveShadow = true;
   scene.add(ground);
 
-  // Subtle distant hillside ridge silhouette along horizon for Warband depth
-  for (let i = -3; i <= 3; i++) {
-    const hill = new THREE.Mesh(new THREE.ConeGeometry(42 + Math.abs(i) * 7, 16 + (i % 2) * 5, 7), mats.ground);
-    hill.position.set(i * 38, 6, 118 + Math.abs(i) * 8);
-    hill.scale.set(1.5, 0.65, 1.0);
-    scene.add(hill);
+  // Continuous 360-degree distant Calradian mountain horizon ring (sealed cleanly into terrain!)
+  const ridgeGeo = new THREE.CylinderGeometry(165, 178, 32, 64, 1, true);
+  const rPos = ridgeGeo.attributes.position;
+  for (let i = 0; i < rPos.count; i++) {
+    const y = rPos.getY(i);
+    if (y > 0) {
+      const a = Math.atan2(rPos.getZ(i), rPos.getX(i));
+      const peak = 12 + 9 * Math.sin(a * 5 + 0.6) + 5 * Math.cos(a * 11 - 0.8) + 3 * Math.sin(a * 19);
+      rPos.setY(i, peak);
+    } else {
+      rPos.setY(i, -12);
+    }
   }
+  ridgeGeo.computeVertexNormals();
+  const ridgeMat = new THREE.MeshLambertMaterial({ color: 0x4b5156, side: THREE.BackSide });
+  const ridgeRing = new THREE.Mesh(ridgeGeo, ridgeMat);
+  ridgeRing.position.set(0, 0, 12);
+  scene.add(ridgeRing);
 
   // 3. Main Stone Curtain Wall (X: -34..34, Y: 0..9.5, Z: -5.4..0)
   const wallW = FORTRESS.WALL_HALF_W * 2;
@@ -163,54 +481,71 @@ export function buildFortress(scene, assets) {
   mainWall.receiveShadow = true;
   scene.add(mainWall);
 
-  // Heavy Stone Buttresses along outer wall face
+  // Rain-soaked weathered dark oak rampart walkway planks overlaid cleanly on wall top
+  const rampartDeck = new THREE.Mesh(new THREE.BoxGeometry(wallW - 0.6, 0.14, wallD - 0.9), mats.wood);
+  rampartDeck.position.set(0, wallH + 0.02, -wallD * 0.5 - 0.15);
+  rampartDeck.receiveShadow = true;
+  scene.add(rampartDeck);
+
+  // Heavy Stone Buttresses with sloped weathered caps along outer wall face
   for (let bx = -26; bx <= 26; bx += 8.5) {
     if (Math.abs(bx) < 5) continue;
-    const buttress = new THREE.Mesh(new THREE.BoxGeometry(1.6, wallH - 0.3, 1.1), mats.stoneTower);
-    buttress.position.set(bx, (wallH - 0.3) * 0.5, 0.45);
+    const buttress = new THREE.Mesh(new THREE.BoxGeometry(1.75, wallH - 0.2, 1.25), mats.stoneTower);
+    buttress.position.set(bx, (wallH - 0.2) * 0.5, 0.52);
     buttress.castShadow = true;
     buttress.receiveShadow = true;
     scene.add(buttress);
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.35, 1.4), mats.stoneDark);
+    cap.position.set(bx, wallH - 0.12, 0.52);
+    scene.add(cap);
   }
 
-  // Central Gatehouse Arch & Iron Portcullis below Central Breach
-  const gateFrame = new THREE.Mesh(new THREE.BoxGeometry(6.8, 5.4, 0.9), mats.stoneDark);
-  gateFrame.position.set(0, 2.7, 0.3);
+  // Central Gatehouse Arch & Forged-Iron Portcullis below Central Breach
+  const gateFrame = new THREE.Mesh(new THREE.BoxGeometry(7.0, 5.5, 1.0), mats.stoneDark);
+  gateFrame.position.set(0, 2.75, 0.35);
   scene.add(gateFrame);
-  const gateRecess = new THREE.Mesh(new THREE.BoxGeometry(4.4, 4.3, 0.4), new THREE.MeshBasicMaterial({ color: 0x100e0d }));
-  gateRecess.position.set(0, 2.15, 0.62);
+  const gateRecess = new THREE.Mesh(new THREE.BoxGeometry(4.5, 4.4, 0.4), new THREE.MeshBasicMaterial({ color: 0x0b0908 }));
+  gateRecess.position.set(0, 2.2, 0.68);
   scene.add(gateRecess);
   for (let gx = -1.8; gx <= 1.8; gx += 0.6) {
-    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 4.3, 6), mats.iron);
-    bar.position.set(gx, 2.15, 0.8);
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 4.4, 7), mats.iron);
+    bar.position.set(gx, 2.2, 0.84);
     scene.add(bar);
   }
+  for (const gy of [1.2, 2.4, 3.6]) {
+    const hbar = new THREE.Mesh(new THREE.BoxGeometry(4.3, 0.09, 0.09), mats.iron);
+    hbar.position.set(0, gy, 0.84);
+    scene.add(hbar);
+  }
 
-  // Front Battlement Parapet & Merlons (Leaving shattered breach at X in [-2.6, 2.6] and ladder lips!)
-  const lowParapet = new THREE.Mesh(new THREE.BoxGeometry(wallW, 0.65, 0.72), mats.stoneWall);
-  lowParapet.position.set(0, wallH + 0.325, -0.36);
+  // Front Battlement Parapet & Beveled Capped Merlons (Leaving shattered breach at X in [-2.6, 2.6])
+  const lowParapet = new THREE.Mesh(new THREE.BoxGeometry(wallW, 0.66, 0.78), mats.stoneWall);
+  lowParapet.position.set(0, wallH + 0.33, -0.36);
   lowParapet.castShadow = true;
   lowParapet.receiveShadow = true;
   scene.add(lowParapet);
 
   for (let mx = -28.5; mx <= 28.5; mx += 2.25) {
-    if (Math.abs(mx) < 5.0) continue; // Wide shattered central breach + sniper balcony!
-    if (Math.abs(mx - (-15.5)) < 1.5 || Math.abs(mx - 15.5) < 1.5) continue; // Side ladder openings
-    const merlon = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.88, 0.72), mats.stoneTower);
+    if (Math.abs(mx) < 5.0) continue;
+    if (Math.abs(mx - (-15.5)) < 1.5 || Math.abs(mx - 15.5) < 1.5) continue;
+    const merlon = new THREE.Mesh(new THREE.BoxGeometry(1.30, 0.90, 0.76), mats.stoneTower);
     merlon.position.set(mx, wallH + 0.98, -0.38);
     merlon.castShadow = true;
     merlon.receiveShadow = true;
     scene.add(merlon);
+    const merlonCap = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.14, 0.86), mats.stoneDark);
+    merlonCap.position.set(mx, wallH + 1.48, -0.38);
+    scene.add(merlonCap);
   }
 
-  // Rear low stone railing & wooden catwalk duckboards on rampart
-  const rearWall = new THREE.Mesh(new THREE.BoxGeometry(wallW, 0.9, 0.55), mats.stoneDark);
-  rearWall.position.set(0, wallH + 0.45, FORTRESS.WALL_BACK_Z + 0.28);
+  // Rear low stone railing
+  const rearWall = new THREE.Mesh(new THREE.BoxGeometry(wallW, 0.92, 0.58), mats.stoneDark);
+  rearWall.position.set(0, wallH + 0.46, FORTRESS.WALL_BACK_Z + 0.28);
   scene.add(rearWall);
 
-  // Shattered masonry rubble chunks flanking the central breach
+  // Shattered stone masonry rubble chunks flanking the central breach
   for (const rx of [-5.1, -4.6, 4.6, 5.1]) {
-    const chunk = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42, 0), mats.stoneDark);
+    const chunk = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42, 1), mats.stoneDark);
     chunk.position.set(rx, wallH + 0.35, -0.4);
     chunk.rotation.set(rx, rx * 0.5, 0.3);
     scene.add(chunk);
@@ -226,34 +561,33 @@ export function buildFortress(scene, assets) {
     tower.receiveShadow = true;
     scene.add(tower);
 
-    // Timber archery deck on tower roof
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.24, 8.6), mats.wood);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.24, 8.8), mats.wood);
     deck.position.set(tx, th + 0.12, -1.2);
     deck.receiveShadow = true;
     scene.add(deck);
 
-    // Tower crenellations around perimeter
     for (let cx = -3.6; cx <= 3.6; cx += 2.4) {
-      const mFront = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.05, 0.7), mats.stoneTower);
+      const mFront = new THREE.Mesh(new THREE.BoxGeometry(1.32, 1.05, 0.72), mats.stoneTower);
       mFront.position.set(tx + cx, th + 0.52, 3.25);
       mFront.castShadow = true;
       scene.add(mFront);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.14, 0.82), mats.stoneDark);
+      cap.position.set(tx + cx, th + 1.1, 3.25);
+      scene.add(cap);
     }
-    // Inner-facing parapet low enough for archers to crossfire inward across the ladders!
     const sideLip = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.85, 8.6), mats.stoneTower);
     sideLip.position.set(tx - side * 3.95, th + 0.42, -1.2);
     scene.add(sideLip);
 
-    // Tall Blue-Gold Castle War Banner on tower corner
-    const banner = _createBanner(mats.bannerBlue, mats.woodDark, 5.2);
+    const banner = _createBanner(mats.bannerBlue, mats.woodDark, mats.gold, 5.4);
     banner.group.position.set(tx + side * 3.2, th + 0.2, 2.8);
     scene.add(banner.group);
     animProps.banners.push(banner);
   }
 
-  // Central Gatehouse Banners & Flickering Fire Braziers along ramparts
+  // Central Gatehouse Banners & Flickering Iron Fire Braziers along ramparts
   for (const bx of [-5.8, 5.8]) {
-    const banner = _createBanner(mats.bannerBlue, mats.woodDark, 4.4);
+    const banner = _createBanner(mats.bannerBlue, mats.woodDark, mats.gold, 4.6);
     banner.group.position.set(bx, wallH + 0.4, -0.5);
     scene.add(banner.group);
     animProps.banners.push(banner);
@@ -261,12 +595,12 @@ export function buildFortress(scene, assets) {
 
   for (const fx of [-22, -7.2, 7.2, 22]) {
     const brazier = _createBrazier(mats.iron, mats.fireCore, mats.fireGlow);
-    brazier.group.position.set(fx, wallH + 0.4, -1.0);
+    brazier.group.position.set(fx, wallH + 0.1, -1.0);
     scene.add(brazier.group);
     animProps.braziers.push(brazier);
   }
 
-  // Overflowing Arrow Barrels along rampart & towers (visualizing infinite arrows!)
+  // Overflowing Iron-Banded Oak Arrow Barrels along rampart & towers
   for (const ax of [-29, -19, -11, -5.8, 5.8, 11, 19, 29]) {
     const y = Math.abs(ax) > 27 ? FORTRESS.TOWER_HEIGHT + 0.2 : wallH;
     const barrel = _createArrowBarrel(mats);
@@ -274,72 +608,232 @@ export function buildFortress(scene, assets) {
     scene.add(barrel);
   }
 
-  // Rear Castle Keep silhouette behind player (Z = -22m) so looking back in FP feels authentic
-  const keep = new THREE.Mesh(new THREE.BoxGeometry(34, 20, 14), mats.stoneDark);
-  keep.position.set(0, 10, -24);
+  // Rear Castle Keep silhouette behind player (Z = -24m)
+  const keep = new THREE.Mesh(new THREE.BoxGeometry(34, 21, 14), mats.stoneDark);
+  keep.position.set(0, 10.5, -24);
   scene.add(keep);
   const keepRoof = new THREE.Mesh(new THREE.ConeGeometry(22, 8, 4), mats.woodDark);
-  keepRoof.position.set(0, 24, -24);
+  keepRoof.position.set(0, 25, -24);
   keepRoof.rotation.y = Math.PI * 0.25;
   scene.add(keepRoof);
 
-  // 5. Three Giant Tilted Oak Siege Ladders!
+  // 5. Three Heavy Iron-Bound Oak Siege Ladders!
   for (const lad of FORTRESS.LADDERS) {
     _buildSiegeLadder(scene, lad, mats);
   }
 
-  // 6. Distant Red Empire Siege Camp Pavilions & War Banners (Z = 48..70m)
+  // 6. Authentic Medieval Imperial Siege Camp: Striped Pavilion Tents, Palisades, Mantlets & Boulders!
   for (const tx of [-28, -18, -8, 8, 18, 28]) {
     const tz = 52 + (Math.abs(tx) % 3) * 5;
-    const tent = new THREE.Mesh(new THREE.ConeGeometry(3.4, 4.2, 6), mats.bannerRed);
-    tent.position.set(tx, 2.1, tz);
+    const isRoyal = Math.abs(tx) === 8;
+    const tent = _createPavilionTent(mats, isRoyal);
+    tent.position.set(tx, 0, tz);
+    tent.rotation.y = (tx * 0.37) % Math.PI;
     scene.add(tent);
 
-    const pole = _createBanner(mats.bannerRed, mats.woodDark, 4.6);
-    pole.group.position.set(tx + 3.2, 0, tz - 2.5);
+    const pole = _createBanner(mats.bannerRed, mats.woodDark, mats.gold, 4.9);
+    pole.group.position.set(tx + 3.5, 0, tz - 2.6);
     scene.add(pole.group);
     animProps.banners.push(pole);
+  }
+
+  // Scattered Battlefield Siege Mantlets (wooden archer shields), Spiked Stakes & Weathered Rocks!
+  const mantletCoords = [
+    [-22, 24, 0.22], [-11, 20, -0.15], [-5, 31, 0.1],
+    [6, 26, -0.2], [12, 21, 0.18], [23, 27, -0.24],
+    [-16, 38, 0.08], [15, 39, -0.12],
+  ];
+  for (const [mx, mz, ry] of mantletCoords) {
+    const mantlet = _createSiegeMantlet(mats);
+    mantlet.position.set(mx, 0, mz);
+    mantlet.rotation.y = ry;
+    scene.add(mantlet);
+  }
+
+  // Authentic medieval sharpened oak chevaux-de-frise spiked siege barricades (replacing dark round boulders!)
+  const stakeCoords = [
+    [-26, 18, 0.3], [-9, 16, -0.2], [9, 17, 0.25], [26, 19, -0.3],
+    [-20, 35, 0.15], [19, 36, -0.18],
+  ];
+  for (const [sx, sz, ry] of stakeCoords) {
+    const bar = _createSpikedStakes(mats);
+    bar.position.set(sx, 0, sz);
+    bar.rotation.y = ry;
+    scene.add(bar);
+  }
+
+  // 7. Atmospheric Rising Siege Embers & Dust Sparks!
+  const emberGeo = new THREE.BoxGeometry(0.06, 0.06, 0.06);
+  for (let i = 0; i < 48; i++) {
+    const m = new THREE.Mesh(emberGeo, mats.emberMat);
+    const x = (Math.random() - 0.5) * 46;
+    const y = FORTRESS.WALL_HEIGHT + Math.random() * 7;
+    const z = -4 + Math.random() * 20;
+    m.position.set(x, y, z);
+    scene.add(m);
+    animProps.embers.push({
+      mesh: m,
+      vy: 0.55 + Math.random() * 0.95,
+      vx: 0.35 + Math.random() * 0.55,
+      phase: Math.random() * 6.28,
+    });
   }
 
   return animProps;
 }
 
-function _createBanner(clothMat, poleMat, height) {
+function _createSpikedStakes(mats) {
+  // Medieval sharpened oak log cheval-de-frise defensive stakes lashed to horizontal timber beam
+  const g = new THREE.Group();
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.10, 2.5, 6), mats.woodDark);
+  beam.rotation.z = Math.PI * 0.5;
+  beam.position.y = 0.55;
+  g.add(beam);
+  const stakeGeo = new THREE.ConeGeometry(0.055, 1.55, 5);
+  for (let i = -2; i <= 2; i++) {
+    const s1 = new THREE.Mesh(stakeGeo, mats.wood);
+    s1.position.set(i * 0.48, 0.62, -0.15);
+    s1.rotation.x = -0.62;
+    g.add(s1);
+    const s2 = new THREE.Mesh(stakeGeo, mats.woodDark);
+    s2.position.set(i * 0.48 + 0.2, 0.58, 0.16);
+    s2.rotation.x = 0.58;
+    g.add(s2);
+  }
+  return g;
+}
+
+function _createBanner(clothMat, poleMat, brassMat, height) {
   const group = new THREE.Group();
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, height, 6), poleMat);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.075, height, 8), poleMat);
   pole.position.y = height * 0.5;
   group.add(pole);
-  const cloth = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 2.3, 4, 2), clothMat);
-  cloth.position.set(0.6, height - 1.35, 0);
+
+  // Brass finial spear tip & horizontal crossbar
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.28, 6), brassMat);
+  tip.position.y = height + 0.14;
+  group.add(tip);
+  const cross = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.28, 6), brassMat);
+  cross.rotation.z = Math.PI * 0.5;
+  cross.position.set(0.62, height - 0.18, 0);
+  group.add(cross);
+
+  // Multi-segment woven swallowtail banner cloth
+  const clothGeo = new THREE.PlaneGeometry(1.18, 2.45, 5, 4);
+  const cloth = new THREE.Mesh(clothGeo, clothMat);
+  cloth.position.set(0.62, height - 1.42, 0);
   group.add(cloth);
   return { group, cloth, phase: Math.random() * Math.PI * 2 };
 }
 
 function _createBrazier(ironMat, fireMat, glowMat) {
   const group = new THREE.Group();
-  const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.18, 0.9, 7), ironMat);
-  stand.position.y = 0.45;
-  group.add(stand);
-  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.75, 6), fireMat);
-  flame.position.y = 1.15;
+  // Tripod wrought-iron fire basket
+  const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.22, 0.42, 8), ironMat);
+  bowl.position.y = 0.78;
+  group.add(bowl);
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2;
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 0.85, 6), ironMat);
+    leg.position.set(Math.cos(a) * 0.22, 0.42, Math.sin(a) * 0.22);
+    leg.rotation.set(Math.sin(a) * 0.18, 0, -Math.cos(a) * 0.18);
+    group.add(leg);
+  }
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.30, 0.78, 7), fireMat);
+  flame.position.y = 1.24;
   group.add(flame);
-  const glow = new THREE.Mesh(new THREE.SphereGeometry(0.55, 7, 6), glowMat);
-  glow.position.y = 1.15;
+  const glow = new THREE.Mesh(new THREE.SphereGeometry(0.56, 8, 6), glowMat);
+  glow.position.y = 1.22;
   group.add(glow);
   return { group, flame, glow, phase: Math.random() * 10 };
 }
 
 function _createArrowBarrel(mats) {
   const g = new THREE.Group();
-  const cask = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.36, 0.95, 10), mats.wood);
+  const cask = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.36, 0.95, 12), mats.woodDark);
   cask.position.y = 0.475;
   g.add(cask);
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.55, 4), mats.arrowShaft);
-    stick.position.set(Math.cos(a) * 0.2, 1.05, Math.sin(a) * 0.2);
+  for (const hy of [0.22, 0.76]) {
+    const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.40, 0.018, 6, 16), mats.iron);
+    hoop.rotation.x = Math.PI * 0.5;
+    hoop.position.y = hy;
+    g.add(hoop);
+  }
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.58, 5), mats.arrowShaft);
+    stick.position.set(Math.cos(a) * 0.19, 1.04, Math.sin(a) * 0.19);
     stick.rotation.set(Math.sin(a) * 0.25, 0, -Math.cos(a) * 0.25);
     g.add(stick);
+  }
+  return g;
+}
+
+function _createPavilionTent(mats, isRoyal = false) {
+  // Authentic 12-sided medieval striped war pavilion tent (weathered crimson/ivory canvas + doorway + mast finial!)
+  const g = new THREE.Group();
+  const r = isRoyal ? 3.8 : 2.95;
+  const wallH = isRoyal ? 2.2 : 1.75;
+  const roofH = isRoyal ? 3.1 : 2.45;
+
+  const walls = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.96, r * 1.02, wallH, 12, 1, true), mats.tentStripe);
+  walls.position.y = wallH * 0.5;
+  g.add(walls);
+
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(r * 1.12, roofH, 12), mats.tentStripe);
+  roof.position.y = wallH + roofH * 0.5 - 0.1;
+  g.add(roof);
+
+  // Dark weathered crimson scalloped eaves valance + dark shadowed tent entrance arch
+  const eaves = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.08, r * 1.13, 0.34, 12, 1, true), mats.capeCrimson);
+  eaves.position.y = wallH - 0.06;
+  g.add(eaves);
+
+  const doorway = new THREE.Mesh(new THREE.PlaneGeometry(1.15, wallH * 0.86), new THREE.MeshBasicMaterial({ color: 0x120d0a }));
+  doorway.position.set(0, wallH * 0.43, -r * 0.99);
+  doorway.rotation.y = Math.PI;
+  g.add(doorway);
+
+  // Center wooden mast + brass finial orb
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, wallH + roofH + 0.9, 6), mats.woodDark);
+  mast.position.y = (wallH + roofH + 0.9) * 0.5;
+  g.add(mast);
+  const orb = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), mats.gold);
+  orb.position.y = wallH + roofH + 0.72;
+  g.add(orb);
+
+  // Wooden tent stakes around perimeter
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const stake = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.025, 0.55, 5), mats.woodDark);
+    stake.position.set(Math.cos(a) * (r + 0.9), 0.22, Math.sin(a) * (r + 0.9));
+    stake.rotation.set(Math.sin(a) * 0.35, 0, -Math.cos(a) * 0.35);
+    g.add(stake);
+  }
+  return g;
+}
+
+function _createSiegeMantlet(mats) {
+  // Heavy angled oak archer mantlet barricade with iron bands & rear brace struts
+  const g = new THREE.Group();
+  const board = new THREE.Mesh(new THREE.BoxGeometry(2.35, 1.85, 0.16), mats.wood);
+  board.position.set(0, 0.92, 0);
+  board.rotation.x = 0.22;
+  board.castShadow = true;
+  board.receiveShadow = true;
+  g.add(board);
+
+  for (const hy of [0.55, 1.35]) {
+    const strap = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.08, 0.19), mats.iron);
+    strap.position.set(0, hy, (hy - 0.92) * 0.22);
+    strap.rotation.x = 0.22;
+    g.add(strap);
+  }
+  for (const sx of [-0.75, 0.75]) {
+    const brace = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.7, 0.12), mats.woodDark);
+    brace.position.set(sx, 0.68, 0.55);
+    brace.rotation.x = -0.58;
+    g.add(brace);
   }
   return g;
 }
@@ -355,163 +849,49 @@ function _buildSiegeLadder(scene, lad, mats) {
   group.rotation.x = -pitch;
 
   const hw = lad.width * 0.5;
-  const railGeo = new THREE.BoxGeometry(0.20, len + 0.5, 0.24);
+  const railGeo = new THREE.BoxGeometry(0.22, len + 0.55, 0.26);
   for (const ox of lad.lanes === 2 ? [-hw, 0, hw] : [-hw, hw]) {
     const rail = new THREE.Mesh(railGeo, mats.wood);
     rail.position.set(ox, len * 0.5, 0);
     rail.castShadow = true;
+    rail.receiveShadow = true;
     group.add(rail);
   }
 
-  const rungGeo = new THREE.BoxGeometry(lad.width, 0.11, 0.14);
+  const rungGeo = new THREE.BoxGeometry(lad.width, 0.12, 0.14);
+  const bracketGeo = new THREE.BoxGeometry(0.08, 0.15, 0.19);
   const steps = 19;
   for (let i = 1; i < steps; i++) {
+    const ry = (i / steps) * len;
     const rung = new THREE.Mesh(rungGeo, mats.woodDark);
-    rung.position.set(0, (i / steps) * len, 0.04);
+    rung.position.set(0, ry, 0.05);
     group.add(rung);
+    // Forged iron brackets bolting every third rung onto the side rails!
+    if (i % 3 === 0) {
+      for (const ox of [-hw, hw]) {
+        const br = new THREE.Mesh(bracketGeo, mats.iron);
+        br.position.set(ox, ry, 0.05);
+        group.add(br);
+      }
+    }
   }
 
-  const hookGeo = new THREE.BoxGeometry(0.18, 0.18, 0.65);
+  // Heavy forged iron grappling hooks biting into the stone battlement lip!
+  const hookGeo = new THREE.BoxGeometry(0.18, 0.16, 0.72);
+  const hookTipGeo = new THREE.BoxGeometry(0.18, 0.34, 0.14);
   for (const ox of [-hw, hw]) {
     const hook = new THREE.Mesh(hookGeo, mats.iron);
-    hook.position.set(ox, len + 0.15, -0.3);
+    hook.position.set(ox, len + 0.18, -0.32);
     group.add(hook);
+    const tip = new THREE.Mesh(hookTipGeo, mats.iron);
+    tip.position.set(ox, len + 0.06, -0.62);
+    group.add(tip);
   }
 
   scene.add(group);
 }
 
-export function createSoldierMesh(assets, { side, role, isHero = false, isBoss = false, hasShield = false }) {
-  const { mats, geos } = assets;
-  const root = new THREE.Group();
-  const scale = isBoss ? 1.18 : isHero ? 1.07 : 1.0;
-  root.scale.setScalar(scale);
-
-  // Legs
-  const leftLeg = new THREE.Group();
-  leftLeg.position.set(-0.14, 0.78, 0);
-  const llMesh = new THREE.Mesh(geos.leg, mats.leather);
-  llMesh.position.y = -0.39;
-  leftLeg.add(llMesh);
-  root.add(leftLeg);
-
-  const rightLeg = new THREE.Group();
-  rightLeg.position.set(0.14, 0.78, 0);
-  const rlMesh = new THREE.Mesh(geos.leg, mats.leather);
-  rlMesh.position.y = -0.39;
-  rightLeg.add(rlMesh);
-  root.add(rightLeg);
-
-  // Torso (Chainmail + Faction Heraldry — single shadow caster per soldier!)
-  let torsoMat = mats.atkShieldTorso;
-  if (side === 'def') {
-    torsoMat = isHero ? mats.defHeroTorso : role === 'ranged' ? mats.defArcherTorso : mats.defShieldTorso;
-  } else {
-    torsoMat = isBoss ? mats.atkBossTorso : role === 'knight' ? mats.atkKnightTorso : role === 'levy' ? mats.atkLevyTorso : mats.atkShieldTorso;
-  }
-  const torso = new THREE.Mesh(geos.torso, torsoMat);
-  torso.position.y = 1.12;
-  torso.castShadow = true;
-  root.add(torso);
-
-  // Metallic Pauldrons
-  const pauldronMat = isHero || isBoss ? mats.gold : mats.iron;
-  for (const sx of [-0.30, 0.30]) {
-    const p = new THREE.Mesh(geos.pauldron, pauldronMat);
-    p.position.set(sx, 1.38, 0);
-    root.add(p);
-  }
-
-  // Optional Hero / Boss Cape
-  if (isHero || isBoss) {
-    const cape = new THREE.Mesh(geos.cape, isBoss ? mats.capeCrimson : mats.capeGold);
-    cape.position.set(0, 1.0, -0.19);
-    cape.rotation.x = 0.14;
-    root.add(cape);
-  }
-
-  // Independent Head & Medieval Helmet (Arrow sticks directly onto headGroup on headshot!!)
-  const headGroup = new THREE.Group();
-  headGroup.position.set(0, 1.56, 0);
-  const face = new THREE.Mesh(geos.head, mats.skin);
-  headGroup.add(face);
-
-  const helmMat = isBoss ? mats.gold : isHero || role === 'knight' ? mats.steelBright : mats.iron;
-  const dome = new THREE.Mesh(geos.helmDome, helmMat);
-  dome.position.y = 0.02;
-  headGroup.add(dome);
-
-  if (role === 'ranged' || role === 'levy') {
-    const brim = new THREE.Mesh(geos.helmBrim, helmMat);
-    brim.position.y = 0.04;
-    headGroup.add(brim);
-  } else {
-    const nasal = new THREE.Mesh(geos.nasal, helmMat);
-    nasal.position.set(0, -0.02, 0.175);
-    headGroup.add(nasal);
-  }
-
-  if (isBoss) {
-    for (const sx of [-1, 1]) {
-      const horn = new THREE.Mesh(geos.horn, mats.gold);
-      horn.position.set(sx * 0.19, 0.16, 0);
-      horn.rotation.z = -sx * 0.55;
-      headGroup.add(horn);
-    }
-  }
-  root.add(headGroup);
-
-  // Left Arm (Holds Shield OR Longbow)
-  const leftArm = new THREE.Group();
-  leftArm.position.set(-0.33, 1.38, 0);
-  const laMesh = new THREE.Mesh(geos.arm, torsoMat);
-  laMesh.position.y = -0.26;
-  leftArm.add(laMesh);
-
-  let shieldMesh = null;
-  if (hasShield) {
-    shieldMesh = new THREE.Mesh(geos.shieldDisc, side === 'def' ? mats.shieldBlueFace : mats.shieldEnemyFace);
-    shieldMesh.position.set(-0.08, -0.34, 0.24);
-    shieldMesh.rotation.y = 0.15;
-    leftArm.add(shieldMesh);
-  } else if (role === 'ranged') {
-    const bow = new THREE.Mesh(geos.bowCurve, mats.wood);
-    bow.position.set(0, -0.36, 0.34);
-    bow.rotation.y = Math.PI * 0.5;
-    bow.rotation.z = -Math.PI * 0.44;
-    leftArm.add(bow);
-  }
-  root.add(leftArm);
-
-  // Right Arm (Holds Sword / Halberd / Draws Bow)
-  const rightArm = new THREE.Group();
-  rightArm.position.set(0.33, 1.38, 0);
-  const raMesh = new THREE.Mesh(geos.arm, torsoMat);
-  raMesh.position.y = -0.26;
-  rightArm.add(raMesh);
-
-  if (role === 'halberd' || isHero) {
-    const pole = new THREE.Mesh(geos.halberdPole, mats.woodDark);
-    pole.position.set(0, -0.1, 0.42);
-    pole.rotation.x = Math.PI * 0.36;
-    rightArm.add(pole);
-    const blade = new THREE.Mesh(geos.halberdBlade, mats.steelBright);
-    blade.position.set(0.12, 0.78, 0.85);
-    blade.rotation.x = Math.PI * 0.36;
-    rightArm.add(blade);
-  } else if (role !== 'ranged') {
-    const blade = new THREE.Mesh(geos.swordBlade, mats.steelBright);
-    blade.position.set(0, -0.45, 0.45);
-    blade.rotation.x = Math.PI * 0.42;
-    rightArm.add(blade);
-    const guard = new THREE.Mesh(geos.swordGuard, mats.iron);
-    guard.position.set(0, -0.46, 0.16);
-    rightArm.add(guard);
-  }
-  root.add(rightArm);
-
-  return { root, leftLeg, rightLeg, leftArm, rightArm, headGroup, torso, shieldMesh, scale };
-}
+// ==================== 3-VANE FEATHERED BROADHEAD ARROW ====================
 
 export function createArrowMesh(assets, { isPlayer = false, fromDefender = true } = {}) {
   const { mats, geos } = assets;
@@ -521,61 +901,126 @@ export function createArrowMesh(assets, { isPlayer = false, fromDefender = true 
   const head = new THREE.Mesh(geos.arrowHead, mats.steelBright);
   g.add(head);
 
+  // Authentic 3-vane angled tapered medieval feather fletching!
   const fMat = isPlayer ? mats.fletchGold : fromDefender ? mats.fletchWhite : mats.fletchRed;
-  const f1 = new THREE.Mesh(geos.arrowFletch, fMat);
-  f1.position.set(0, 0, -0.4);
-  f1.rotation.y = Math.PI * 0.5;
-  const f2 = new THREE.Mesh(geos.arrowFletch, fMat);
-  f2.position.set(0, 0, -0.4);
-  f2.rotation.x = Math.PI * 0.5;
-  g.add(f1, f2);
+  for (let i = 0; i < 3; i++) {
+    const vane = new THREE.Mesh(geos.arrowFletch, fMat);
+    vane.position.set(0, 0, -0.38);
+    vane.rotation.z = (i * Math.PI * 2) / 3;
+    g.add(vane);
+  }
   return g;
+}
+
+// ==================== HERO FIRST-PERSON TAPERED RECURVE WARBOW + ARMORED BRACER ====================
+
+function _createTaperedRecurveLimbGeo(scale = 0.64) {
+  // Custom tapered oval-section S-curve composite recurve limb (thick at riser, slim graceful siyah tips!)
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, -0.58 * scale, -0.055 * scale),
+    new THREE.Vector3(0, -0.47 * scale, -0.075 * scale),
+    new THREE.Vector3(0, -0.28 * scale, -0.195 * scale),
+    new THREE.Vector3(0, 0, -0.235 * scale),
+    new THREE.Vector3(0, 0.28 * scale, -0.195 * scale),
+    new THREE.Vector3(0, 0.47 * scale, -0.075 * scale),
+    new THREE.Vector3(0, 0.58 * scale, -0.055 * scale),
+  ]);
+  const segs = 32;
+  const radSegs = 10;
+  const frames = curve.computeFrenetFrames(segs, false);
+  const pts = curve.getSpacedPoints(segs);
+  const pos = [];
+  const uvs = [];
+  const idx = [];
+  const v = new THREE.Vector3();
+
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const distFromCenter = Math.abs(t - 0.5) * 2; // 0 at grip, 1 at tips
+    // Smooth natural yew bow taper: 9.5mm at riser -> 4.2mm slim recurve tips
+    const rx = 0.0082 * (1 - 0.54 * distFromCenter * distFromCenter);
+    const rz = 0.0112 * (1 - 0.58 * distFromCenter * distFromCenter);
+    const P = pts[i];
+    const N = frames.normals[i];
+    const B = frames.binormals[i];
+    for (let j = 0; j <= radSegs; j++) {
+      const a = (j / radSegs) * Math.PI * 2;
+      const ca = Math.cos(a) * rx;
+      const sa = Math.sin(a) * rz;
+      v.copy(P).addScaledVector(B, ca).addScaledVector(N, sa);
+      pos.push(v.x, v.y, v.z);
+      uvs.push(j / radSegs, t * 4);
+    }
+  }
+  const stride = radSegs + 1;
+  for (let i = 0; i < segs; i++) {
+    for (let j = 0; j < radSegs; j++) {
+      const a = i * stride + j;
+      const b = (i + 1) * stride + j;
+      const c = (i + 1) * stride + (j + 1);
+      const d = i * stride + (j + 1);
+      idx.push(a, b, d, b, c, d);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
 }
 
 export function createFirstPersonBow(assets) {
   const { mats } = assets;
   const root = new THREE.Group();
 
-  // Classic Mount & Blade: Warband curved yew warbow stave
-  const R = 0.32;
-  const stave = new THREE.Mesh(new THREE.TorusGeometry(R, 0.017, 8, 22, Math.PI * 0.92), mats.wood);
-  stave.rotation.y = Math.PI * 0.5;
-  stave.rotation.z = -Math.PI * 0.46;
+  // 1. Gracefully Tapered Oiled-Yew Composite Recurve Warbow Limb
+  const bowScale = 0.64;
+  const stave = new THREE.Mesh(_createTaperedRecurveLimbGeo(bowScale), mats.fpBowWood);
   root.add(stave);
 
-  // Stitched leather handle wrap + bronze arrow rest
-  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.024, 0.11, 8), mats.leather);
-  grip.position.set(0, 0, -R);
+  // Stitched dark-leather riser wrap + tarnished brass trim collars
+  const riserZ = -0.235 * bowScale;
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.0135, 0.0145, 0.105, 12), mats.leatherDark);
+  grip.position.set(0, 0, riserZ);
   root.add(grip);
+  for (const cy of [-0.055, 0.055]) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.014, 0.0032, 7, 14), mats.gold);
+    ring.rotation.x = Math.PI * 0.5;
+    ring.position.set(0, cy, riserZ);
+    root.add(ring);
+  }
 
-  // Tapered horn bow-tip nocks (top & bottom endpoints of arc)
-  const tipTop = new THREE.Vector3(0, 0.316, -0.04);
-  const tipBot = new THREE.Vector3(0, -0.316, -0.04);
-  const tipGeo = new THREE.ConeGeometry(0.014, 0.038, 6);
-  const nockTop = new THREE.Mesh(tipGeo, mats.leather);
-  nockTop.position.set(0, 0.324, -0.032);
-  nockTop.rotation.x = 0.45;
-  const nockBot = new THREE.Mesh(tipGeo, mats.leather);
-  nockBot.position.set(0, -0.324, -0.032);
-  nockBot.rotation.x = Math.PI - 0.45;
+  // Sleek tapered bone/horn recurve siyah end-caps (flush with slim tips, zero pencil cone!)
+  const tipTop = new THREE.Vector3(0, 0.58 * bowScale, -0.055 * bowScale);
+  const tipBot = new THREE.Vector3(0, -0.58 * bowScale, -0.055 * bowScale);
+  const nockGeo = new THREE.SphereGeometry(0.0062, 8, 6);
+  const nockTop = new THREE.Mesh(nockGeo, mats.horn);
+  nockTop.scale.set(0.85, 2.1, 0.9);
+  nockTop.position.copy(tipTop);
+  const nockBot = new THREE.Mesh(nockGeo, mats.horn);
+  nockBot.scale.set(0.85, 2.1, 0.9);
+  nockBot.position.copy(tipBot);
   root.add(nockTop, nockBot);
 
-  // Real 3D bowstring halves (always crisp on every WebGL driver, unlike 1px GL_LINES)
-  const strMat = new THREE.MeshBasicMaterial({ color: 0xefe5cf });
-  const strGeo = new THREE.CylinderGeometry(0.0026, 0.0026, 1, 5);
+  // 2. Natural Twisted Linen Bowstring Halves
+  const strMat = new THREE.MeshLambertMaterial({ color: 0xd8ccb4 });
+  const strGeo = new THREE.CylinderGeometry(0.0018, 0.0018, 1, 6);
   const upperStr = new THREE.Mesh(strGeo, strMat);
   const lowerStr = new THREE.Mesh(strGeo, strMat);
   root.add(upperStr, lowerStr);
 
-  // Nocked 3D broadhead arrow with golden Warband fletching
+  // 3. Reticle-Aligned 3-Vane Feathered Broadhead Arrow
   const nockedArrow = createArrowMesh(assets, { isPlayer: true, fromDefender: true });
-  nockedArrow.scale.setScalar(0.66);
-  nockedArrow.rotation.y = Math.PI; // points forward along -Z
+  nockedArrow.scale.setScalar(0.62);
+  nockedArrow.rotation.set(0.025, Math.PI - 0.34, 0); // points straight toward center reticle!
   root.add(nockedArrow);
 
   const upY = new THREE.Vector3(0, 1, 0);
   const pullPt = new THREE.Vector3();
   const dir = new THREE.Vector3();
+  const curTop = new THREE.Vector3();
+  const curBot = new THREE.Vector3();
 
   function _placeSegment(mesh, a, b) {
     mesh.position.addVectors(a, b).multiplyScalar(0.5);
@@ -587,27 +1032,33 @@ export function createFirstPersonBow(assets) {
 
   function updateDraw(charge, recoil, time) {
     const c = Math.max(0, Math.min(1, charge));
-    const swayX = Math.sin(time * 1.9) * 0.006;
-    const swayY = Math.cos(time * 2.3) * 0.005;
+    const swayX = Math.sin(time * 1.85) * 0.005;
+    const swayY = Math.cos(time * 2.2) * 0.004;
 
     root.position.set(
-      -0.25 + c * 0.12 + swayX,
-      -0.19 + c * 0.08 + swayY - recoil * 0.035,
-      -0.46 + c * 0.05 + recoil * 0.06
+      -0.25 + c * 0.095 + swayX,
+      -0.15 + c * 0.06 + swayY - recoil * 0.028,
+      -0.52 + c * 0.04 + recoil * 0.05
     );
     root.rotation.set(
-      0.05 + recoil * 0.14,
-      0.16 - c * 0.10,
-      -0.22 + c * 0.12
+      0.04 + recoil * 0.12,
+      0.42 - c * 0.14,
+      -0.24 + c * 0.10
     );
 
-    const pullZ = -0.04 + c * 0.22;
+    stave.scale.set(1, 1 - c * 0.04, 1 + c * 0.16);
+    curTop.set(0, tipTop.y * (1 - c * 0.04), tipTop.z + c * 0.028);
+    curBot.set(0, tipBot.y * (1 - c * 0.04), tipBot.z + c * 0.028);
+    nockTop.position.copy(curTop);
+    nockBot.position.copy(curBot);
+
+    const pullZ = -0.03 + c * 0.21;
     pullPt.set(0, 0, pullZ);
-    _placeSegment(upperStr, tipTop, pullPt);
-    _placeSegment(lowerStr, tipBot, pullPt);
+    _placeSegment(upperStr, curTop, pullPt);
+    _placeSegment(lowerStr, curBot, pullPt);
 
     nockedArrow.visible = recoil < 0.35;
-    nockedArrow.position.set(0.022, 0.008, pullZ - 0.30);
+    nockedArrow.position.set(0.036 - c * 0.015, 0.008, pullZ - 0.25);
   }
 
   updateDraw(0, 0, 0);
