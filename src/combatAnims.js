@@ -235,11 +235,12 @@ export function createCombatAnimator(model, bones, opts = {}) {
   const corpseVariant = Math.floor(Math.random() * 4);
   const stanceMirror = Math.random() < 0.5 ? 1 : -1;
 
-  let swingVariant = 0;
+  let swingVariant = Math.floor(Math.random() * 4);
   let prevSwing = 0;
   let stagger = 0;
   let staggerHead = 0;
   let staggerDir = 1;
+  let shieldBlock = 0;
   let deathTime = 0;
   let settleBlend = 0;
 
@@ -261,7 +262,14 @@ export function createCombatAnimator(model, bones, opts = {}) {
     staggerDir = Math.random() < 0.5 ? 1 : -1;
   }
 
+  function triggerShieldBlock() {
+    shieldBlock = 1.0;
+  }
+
   function _applyStagger(dt) {
+    if (shieldBlock > 0.005) {
+      shieldBlock = Math.max(0, shieldBlock - dt * 4.6);
+    }
     if (stagger <= 0.005) return;
     stagger = Math.max(0, stagger - dt * 3.4);
     staggerHead = Math.max(0, staggerHead - dt * 2.8);
@@ -291,7 +299,6 @@ export function createCombatAnimator(model, bones, opts = {}) {
       const showBolt = !reloading && rec < 0.28;
       const livePitch = pitch - reloadAmt * 0.58 + rec * 0.10;
 
-      // Grounded wide bracing stance
       rot('Hips', 0.04, -0.26, 0);
       rot('LeftUpLeg', -0.22, 0.06, 0.10);
       rot('LeftLeg', 0.28, 0, 0);
@@ -300,7 +307,6 @@ export function createCombatAnimator(model, bones, opts = {}) {
       rot('RightLeg', 0.22, 0, 0);
       rot('RightFoot', -0.12, 0, 0);
 
-      // Upper torso leans slightly forward along aimPitch; head tucks cheek onto oak buttstock!
       rot('Spine', 0.07 - livePitch * 0.20, -0.06, 0);
       rot('Spine01', 0.06 + breath - livePitch * 0.25 - rec * 0.08, -0.06, 0);
       rot('Spine02', 0.04 - livePitch * 0.18, -0.04, 0);
@@ -310,19 +316,17 @@ export function createCombatAnimator(model, bones, opts = {}) {
       getPosInModel(bones.RightArm, model, _vShR);
       getPosInModel(bones.LeftArm, model, _vShL);
 
-      // Compute exact aim direction vector (sin/cos of aimPitch in character +Z/+Y plane)
       const cosP = Math.cos(livePitch);
       const sinP = Math.sin(livePitch);
       _vAim.set(0, sinP, cosP).normalize();
 
-      // Right trigger hand: holds oak buttstock snugly against right shoulder pocket (clear above stone parapet!)
+      // Right trigger hand holds buttstock snugly in right shoulder pocket
       _vTarget.copy(_vShR)
         .addScaledVector(_vAim, armLenR * (0.48 - rec * 0.08))
-        .add(_vUp.set(0.02, -0.04 - reloadAmt * 0.12, 0));
-      _vPolePos.copy(_vShR).add(_vUp.set(-0.42, -0.34, -0.18));
+        .add(_vUp.set(0.03, -0.02 - reloadAmt * 0.12, 0));
+      _vPolePos.copy(_vShR).add(_vUp.set(-0.42, -0.32, -0.18));
       solveTwoBoneIK(bones.RightArm, bones.RightForeArm, bones.RightHand, _vTarget, _vPolePos, model);
 
-      // Align crossbow tiller DEAD-STRAIGHT horizontally along live aim ray!
       if (rightHandSock) {
         _vUp.set(0, 1, 0);
         alignHandSocket(bones.RightHand, rightHandSock, _vAim, _vUp, model, 1.0);
@@ -330,22 +334,24 @@ export function createCombatAnimator(model, bones, opts = {}) {
 
       if (crossbowRig) {
         crossbowRig.updateCrossbow(cock01, showBolt);
-        // Lock LEFT PALM millimeter-exact underneath the forward wooden stock!
         getPosInModel(crossbowRig.foreGripAnchor, model, _vAnchor);
-        _vPolePos.copy(_vShL).add(_vUp.set(0.16, -0.55, 0.05));
+        _vPolePos.copy(_vShL).add(_vUp.set(0.20, -0.52, 0.06));
         solveTwoBoneIK(bones.LeftArm, bones.LeftForeArm, leftHandSock || bones.LeftHand, _vAnchor, _vPolePos, model);
       }
       return;
     }
 
     // ==================== AUTHENTIC SIDEWAYS MEDIEVAL RECURVE WARBOW IK ====================
-    const drawEase = _smooth(d);
-    const livePitch = pitch + 0.05; // slight ballistic arc elevation
+    // Phase 1 (d < 0.22): Reach over right shoulder to draw fresh arrow from back quiver!
+    // Phase 2 (d >= 0.22): Lock right hand onto bowstring nock & draw straight to cheekbone!
+    const isReachingQuiver = d < 0.22 && rec < 0.15;
+    const drawNorm = d < 0.22 ? 0 : (d - 0.22) / 0.78;
+    const drawEase = _smooth(drawNorm);
+    const livePitch = pitch + 0.05;
     const cosP = Math.cos(livePitch);
     const sinP = Math.sin(livePitch);
     _vAim.set(0, sinP, cosP).normalize();
 
-    // 45-degree sideways medieval longbow stance: Left shoulder leads straight toward target!
     rot('Hips', 0.03, -0.52, 0);
     rot('LeftUpLeg', -0.22, 0.12, 0.12);
     rot('LeftLeg', 0.26, 0, 0);
@@ -354,11 +360,9 @@ export function createCombatAnimator(model, bones, opts = {}) {
     rot('RightLeg', 0.22, 0, 0);
     rot('RightFoot', -0.14, 0, 0);
 
-    // Torso angles sideways & tilts cleanly with target elevation (`livePitch`)!
     rot('Spine', 0.04, -0.12, 0);
     rot('Spine01', 0.04 + breath - livePitch * 0.25, -0.14, -0.04 * drawEase);
     rot('Spine02', 0.03 - livePitch * 0.22 - rec * 0.05, -0.10, 0);
-    // Head counter-rotates +46 deg to sight DEAD-STRAIGHT down the arrow over the left shoulder!
     rot('neck', -0.04, 0.34, 0);
     rot('Head', -0.04 - livePitch * 0.30, 0.44, 0.04 * drawEase);
 
@@ -366,92 +370,113 @@ export function createCombatAnimator(model, bones, opts = {}) {
     getPosInModel(bones.RightArm, model, _vShR);
     getPosInModel(bones.Head, model, _vHead);
 
-    // 1. LEFT BOW ARM IK: Extend bow arm cleanly toward enemy along exact live `aimPitch` ray!
-    const bowReach = armLenL * 0.90;
+    // 1. LEFT BOW ARM IK (lowers slightly while reaching quiver, raises crisply onto aim line!)
+    const bowReach = armLenL * (isReachingQuiver ? 0.78 : 0.90);
+    const bowDrop = isReachingQuiver ? 0.10 * Math.sin((d / 0.22) * Math.PI) : 0;
     _vTarget.set(
-      _vShL.x - 0.04, // tucked neatly onto centerline sightline!
-      _vHead.y - 0.03 + sinP * bowReach - rec * 0.05,
+      _vShL.x - 0.04,
+      _vHead.y - 0.03 + sinP * bowReach - rec * 0.05 - bowDrop,
       _vShL.z + cosP * bowReach
     );
-    // Slight athletic outward-down bow elbow pole (prevents string slap!)
     _vPolePos.copy(_vShL).add(_vUp.set(0.42, -0.26, -0.05));
     solveTwoBoneIK(bones.LeftArm, bones.LeftForeArm, bones.LeftHand, _vTarget, _vPolePos, model);
 
-    // 2. ALIGN VERTICAL RECURVE BOW DEAD-STRAIGHT AT ENEMY (with slight heroic 7-deg medieval bow cant!)
+    // 2. ALIGN VERTICAL RECURVE BOW DEAD-STRAIGHT AT ENEMY
     if (leftHandSock) {
       _vUp.set(-0.12, 1.0, 0).normalize();
       alignHandSocket(bones.LeftHand, leftHandSock, _vAim, _vUp, model, 1.0);
     }
 
     // 3. UPDATE 2-SEGMENT FLEXING V-BOWSTRING + FLUSH-MOUNTED 3D FEATHERED ARROW!
-    const showArrow = d > 0.06 && rec < 0.25;
-    const stringDraw = rec > 0.15 ? 0 : drawEase;
+    const showArrow = d >= 0.18 && rec < 0.25;
+    const stringDraw = (rec > 0.15 || isReachingQuiver) ? 0 : drawEase;
     const maxPull = Math.min(0.38, armLenR * 0.72);
     if (bowRig) {
       bowRig.updateBow(stringDraw, showArrow, maxPull);
-      // Read EXACT live 3D bowstring nock position in character space!
       getPosInModel(bowRig.nockAnchor, model, _vAnchor);
       if (rec > 0.15) {
-        // Crisp medieval bowstring release follow-through: right hand snaps straight back past right ear!
+        // Crisp medieval bowstring release follow-through past right ear!
         _vAnchor.addScaledVector(_vAim, -(0.22 + rec * 0.24));
         _vAnchor.x -= 0.06 * rec;
+      } else if (isReachingQuiver) {
+        // Visually reach back over right shoulder toward back quiver, then sweep forward onto bowstring!
+        const qArc = Math.sin((d / 0.22) * Math.PI);
+        _vTarget.copy(_vShR).add(_vUp.set(-0.08, 0.18, -0.20));
+        _vAnchor.lerp(_vTarget, qArc);
       }
     } else {
       _vAnchor.copy(_vHead).add(_vUp.set(-0.08, -0.04, 0.08));
     }
 
-    // 4. RIGHT DRAW ARM IK: Lock right hand MILLIMETER-EXACT onto bowstring nock with high flared draw elbow!
-    _vPolePos.copy(_vShR).add(_vUp.set(-0.55, 0.28, -0.45));
+    // 4. RIGHT DRAW ARM IK: High flared elbow locking fingers onto bowstring nock!
+    _vPolePos.copy(_vShR).add(_vUp.set(-0.55, 0.28 + (isReachingQuiver ? 0.25 : 0), -0.45));
     solveTwoBoneIK(bones.RightArm, bones.RightForeArm, rightHandSock || bones.RightHand, _vAnchor, _vPolePos, model);
   }
 
-  // ==================== 2. PRECISION 2-HAND HALBERD & SWORD/SHIELD COMBAT IK ====================
+  // ==================== 2. 4-DIRECTION WARBAND MELEE & ACTIVE SHIELD-BLOCK IK ====================
 
   function _poseMeleeCombat(t, swingAnim, shieldUp) {
     resetToBind();
     const isPolearm = role === 'halberd' || (isHero && !shieldUp);
     const breath = Math.sin(t * 2.4 + phaseSeed);
+    const weave = Math.sin(t * 1.45 + phaseSeed * 2.1);
     const scan = Math.sin(t * 0.95 + phaseSeed * 1.7);
+    const blk = shieldBlock * shieldBlock; // damped active shield-block impact recoil!
 
     if (swingAnim > 0.85 && prevSwing <= 0.85) {
-      swingVariant = (swingVariant + 1) % 2;
+      swingVariant = (swingVariant + 1 + Math.floor(Math.random() * 3)) % 4;
     }
     prevSwing = swingAnim;
 
-    // 3-Phase Attack Timing Curve (windup -> explosive cleave -> follow-through recovery)
+    // 3-Phase Attack Timing Curve (windup -> explosive impact -> follow-through recovery)
     const p = swingAnim > 0.005 ? (1 - swingAnim) : 0;
     let wind = 0;
     let strike = 0;
     if (swingAnim > 0.005) {
       if (p < 0.28) {
         wind = _smooth(p / 0.28);
-      } else if (p < 0.58) {
-        const u = _smooth((p - 0.28) / 0.30);
+      } else if (p < 0.56) {
+        const u = _smooth((p - 0.28) / 0.28);
         wind = 1 - u;
         strike = u;
       } else {
-        const u = _smooth((p - 0.58) / 0.42);
+        const u = _smooth((p - 0.56) / 0.44);
         strike = 1 - u;
       }
     }
 
-    const crouchDrop = 4.5 + strike * 2.2 - wind * 1.3;
+    const crouchDrop = 4.6 + strike * 2.2 - wind * 1.3 + blk * 1.8;
     if (bones.Hips) {
       bones.Hips.position.y = bindHipsPos.y - crouchDrop;
-      bones.Hips.position.x = bindHipsPos.x + Math.sin(t * 1.6 + phaseSeed) * 0.7;
+      bones.Hips.position.x = bindHipsPos.x + Math.sin(t * 1.6 + phaseSeed) * 0.8;
     }
 
-    const baseTorsoYaw = shieldUp ? -0.26 : isPolearm ? -0.34 : -0.20;
-    const swingTorsoYaw = isPolearm
-      ? (-0.18 * wind + 0.24 * strike)
-      : swingVariant === 0
-        ? (-0.42 * wind + 0.52 * strike)
-        : (-0.50 * wind + 0.62 * strike);
-    const swingTorsoPitch = isPolearm
-      ? (-0.22 * wind + 0.36 * strike)
-      : (-0.13 * wind + 0.25 * strike);
+    const baseTorsoYaw = shieldUp ? -0.28 : isPolearm ? -0.34 : -0.22;
+    let swingTorsoYaw = 0;
+    let swingTorsoPitch = 0;
+    if (isPolearm) {
+      swingTorsoYaw = -0.18 * wind + 0.24 * strike;
+      swingTorsoPitch = -0.24 * wind + 0.38 * strike;
+    } else if (swingVariant === 0) {
+      // 0: Overhead Vertical Chop
+      swingTorsoYaw = -0.22 * wind + 0.28 * strike;
+      swingTorsoPitch = -0.22 * wind + 0.34 * strike;
+    } else if (swingVariant === 1) {
+      // 1: Right-to-Left Diagonal Cleave
+      swingTorsoYaw = -0.52 * wind + 0.62 * strike;
+      swingTorsoPitch = -0.12 * wind + 0.24 * strike;
+    } else if (swingVariant === 2) {
+      // 2: Left-to-Right Backhand Slash
+      swingTorsoYaw = 0.42 * wind - 0.52 * strike;
+      swingTorsoPitch = -0.10 * wind + 0.20 * strike;
+    } else {
+      // 3: Explosive Forward Warband Thrust!
+      swingTorsoYaw = -0.34 * wind + 0.44 * strike;
+      swingTorsoPitch = -0.06 * wind + 0.30 * strike;
+    }
 
-    rot('Hips', 0.05 + swingTorsoPitch * 0.16, baseTorsoYaw * 0.55 + swingTorsoYaw * 0.28, 0);
+    // Active shield-block absorbs impact by recoiling torso backward-left!
+    rot('Hips', 0.05 + swingTorsoPitch * 0.16 - blk * 0.08, baseTorsoYaw * 0.55 + swingTorsoYaw * 0.28 + blk * 0.12, 0);
 
     // Athletic bent-knee footing
     rot('LeftUpLeg', -0.30 - strike * 0.12, 0.08, 0.12);
@@ -463,12 +488,12 @@ export function createCombatAnimator(model, bones, opts = {}) {
     rot('RightFoot', -0.18, 0, 0);
 
     // Coiling spine
-    rot('Spine', 0.08 + swingTorsoPitch * 0.34, baseTorsoYaw * 0.25 + swingTorsoYaw * 0.32, 0);
-    rot('Spine01', 0.07 + breath * 0.022 + swingTorsoPitch * 0.34, baseTorsoYaw * 0.25 + swingTorsoYaw * 0.34, 0);
+    rot('Spine', 0.08 + swingTorsoPitch * 0.34 - blk * 0.10, baseTorsoYaw * 0.25 + swingTorsoYaw * 0.32 + blk * 0.10, 0);
+    rot('Spine01', 0.07 + breath * 0.022 + swingTorsoPitch * 0.34 - blk * 0.12, baseTorsoYaw * 0.25 + swingTorsoYaw * 0.34 + blk * 0.08, 0);
     rot('Spine02', 0.05 + breath * 0.018 + swingTorsoPitch * 0.22, swingTorsoYaw * 0.26, 0);
 
     // Vigilant head locked onto breach
-    rot('neck', -0.05 - swingTorsoPitch * 0.18, -(baseTorsoYaw + swingTorsoYaw) * 0.42, 0);
+    rot('neck', -0.05 - swingTorsoPitch * 0.18 + blk * 0.08, -(baseTorsoYaw + swingTorsoYaw) * 0.42, 0);
     rot('Head', -0.04 + breath * 0.015, -(baseTorsoYaw + swingTorsoYaw) * 0.52 + scan * 0.10, 0);
 
     getPosInModel(bones.RightArm, model, _vShR);
@@ -476,24 +501,21 @@ export function createCombatAnimator(model, bones, opts = {}) {
 
     if (isPolearm) {
       // ==================== TRUE 2-HANDED HALBERD SHAFT-LOCK IK ====================
-      // Rear power hand (`RightHand`) sweeps from braced hip guard -> sky-high overhead -> crushing forward chop!
       _vTarget.set(
         _vShR.x + (0.04 - 0.06 * wind + 0.12 * strike),
-        _vShR.y + (-0.28 + 0.42 * wind - 0.12 * strike) + breath * 0.02,
-        _vShR.z + (0.30 - 0.10 * wind + 0.26 * strike)
+        _vShR.y + (-0.28 + 0.44 * wind - 0.14 * strike) + breath * 0.02,
+        _vShR.z + (0.30 - 0.10 * wind + 0.28 * strike)
       );
-      _vPolePos.copy(_vShR).add(_vUp.set(-0.45, -0.35 + 0.35 * wind, -0.25));
+      _vPolePos.copy(_vShR).add(_vUp.set(-0.45, -0.35 + 0.38 * wind, -0.25));
       solveTwoBoneIK(bones.RightArm, bones.RightForeArm, bones.RightHand, _vTarget, _vPolePos, model);
 
-      // Orient halberd shaft with exact wrist aim: forward-diagonal guard -> tilted back overhead -> slammed down!
       if (rightHandSock) {
-        const polePitch = 0.48 - wind * 0.92 + strike * 1.18;
+        const polePitch = 0.48 - wind * 0.96 + strike * 1.22;
         _vUp.set(0.18 * (1 - strike) - 0.10 * strike, Math.cos(polePitch), Math.sin(polePitch)).normalize();
         _vAim.set(-0.12, -Math.sin(polePitch), Math.cos(polePitch)).normalize();
         alignHandSocket(bones.RightHand, rightHandSock, _vAim, _vUp, model, 1.0);
       }
 
-      // Lock LEFT PALM millimeter-exact onto the upper oak halberd pole on EVERY SINGLE FRAME!
       if (halberdUpperGrip) {
         getPosInModel(halberdUpperGrip, model, _vAnchor);
         _vPolePos.copy(_vShL).add(_vUp.set(0.45, -0.35 + 0.25 * wind, -0.10));
@@ -502,24 +524,21 @@ export function createCombatAnimator(model, bones, opts = {}) {
       return;
     }
 
-    // ==================== 1-HANDED SHIELD WALL & WRIST-SNAP SWORD / AXE IK ====================
+    // ==================== 1-HANDED SHIELD WALL (WITH ACTIVE BLOCK RECOIL!) ====================
     if (shieldUp) {
-      // Center-grip shield held cleanly at CHEST/RIBS height (helmets & fierce bearded faces 100% visible above rim!)
       _vTarget.set(
-        _vShL.x - armLenL * (0.14 - strike * 0.12),
-        _vShL.y - armLenL * (0.36 + breath * 0.03),
-        _vShL.z + armLenL * (0.56 - wind * 0.05 + strike * 0.08)
+        _vShL.x - armLenL * (0.14 - strike * 0.12 - blk * 0.08),
+        _vShL.y - armLenL * (0.35 + breath * 0.03 - blk * 0.14),
+        _vShL.z + armLenL * (0.56 - wind * 0.05 + strike * 0.08 - blk * 0.18)
       );
       _vPolePos.copy(_vShL).add(_vUp.set(0.55, -0.45, -0.20));
       solveTwoBoneIK(bones.LeftArm, bones.LeftForeArm, bones.LeftHand, _vTarget, _vPolePos, model);
-      // Orient Nord Raven / Imperial Eagle shield cleanly upright facing enemies (zero upward sky glare!)
       if (leftHandSock) {
-        _vAim.set(0.14 + strike * 0.22, -0.02, 0.98).normalize();
+        _vAim.set(0.14 + strike * 0.22 + blk * 0.16, -0.02 + blk * 0.18, 0.98).normalize();
         _vUp.set(0, 1, 0);
         alignHandSocket(bones.LeftHand, leftHandSock, _vAim, _vUp, model, 1.0);
       }
     } else {
-      // Berserker off-hand dynamic counterbalance
       _vTarget.set(
         _vShL.x + armLenL * (0.16 + strike * 0.14),
         _vShL.y - armLenL * (0.36 - wind * 0.28),
@@ -529,39 +548,73 @@ export function createCombatAnimator(model, bones, opts = {}) {
       solveTwoBoneIK(bones.LeftArm, bones.LeftForeArm, bones.LeftHand, _vTarget, _vPolePos, model);
     }
 
-    // Right Weapon Hand: IK path + snappy Warband wrist articulation!
-    if (swingVariant === 0) {
-      // Overhead diagonal right-to-left cleave!
-      _vTarget.set(
-        _vShR.x + armLenR * (-0.06 - 0.18 * wind + 0.56 * strike),
-        _vShR.y + armLenR * (-0.22 + 0.72 * wind - 0.34 * strike) + breath * 0.02,
-        _vShR.z + armLenR * (0.48 - 0.12 * wind + 0.36 * strike)
-      );
-      _vPolePos.copy(_vShR).add(_vUp.set(-0.55, -0.25 + 0.55 * wind, -0.25));
-      solveTwoBoneIK(bones.RightArm, bones.RightForeArm, bones.RightHand, _vTarget, _vPolePos, model);
+    // ==================== 4-DIRECTIONAL WARBAND SWORD / AXE IK + RIGHT-FLANK READY GUARD ====================
+    // Idle ready rests cleanly on the RIGHT FLANK (zero overlap with left shield!) with alive micro-weave!
+    const idleX = -0.22 + weave * 0.035;
+    const idleY = -0.24 + breath * 0.035;
+    const idleZ = 0.44 + weave * 0.03;
 
+    if (swingVariant === 0) {
+      // 0: OVERHEAD VERTICAL CHOP (high above right helmet -> crushing cleave down!)
+      _vTarget.set(
+        _vShR.x + armLenR * (idleX - 0.08 * wind + 0.36 * strike),
+        _vShR.y + armLenR * (idleY + 0.84 * wind - 0.38 * strike),
+        _vShR.z + armLenR * (idleZ - 0.16 * wind + 0.42 * strike)
+      );
+      _vPolePos.copy(_vShR).add(_vUp.set(-0.55, -0.25 + 0.65 * wind, -0.25));
+      solveTwoBoneIK(bones.RightArm, bones.RightForeArm, bones.RightHand, _vTarget, _vPolePos, model);
       if (rightHandSock) {
-        const bladeTilt = 0.42 - wind * 0.85 + strike * 1.15;
-        const roll = -0.15 - wind * 0.30 + strike * 0.48;
+        const bladeTilt = 0.38 - wind * 0.95 + strike * 1.25;
+        const roll = -0.18 - wind * 0.12 + strike * 0.28;
         _vUp.set(Math.sin(roll), Math.cos(bladeTilt), Math.sin(bladeTilt)).normalize();
-        _vAim.set(-Math.sin(roll) * 0.5, -Math.sin(bladeTilt), Math.cos(bladeTilt)).normalize();
+        _vAim.set(-Math.sin(roll) * 0.4, -Math.sin(bladeTilt), Math.cos(bladeTilt)).normalize();
+        alignHandSocket(bones.RightHand, rightHandSock, _vAim, _vUp, model, 0.94);
+      }
+    } else if (swingVariant === 1) {
+      // 1: RIGHT-TO-LEFT DIAGONAL CLEAVE
+      _vTarget.set(
+        _vShR.x + armLenR * (idleX - 0.44 * wind + 0.78 * strike),
+        _vShR.y + armLenR * (idleY + 0.30 * wind - 0.14 * strike),
+        _vShR.z + armLenR * (idleZ - 0.20 * wind + 0.44 * strike)
+      );
+      _vPolePos.copy(_vShR).add(_vUp.set(-0.62, -0.15 + 0.30 * wind, -0.35));
+      solveTwoBoneIK(bones.RightArm, bones.RightForeArm, bones.RightHand, _vTarget, _vPolePos, model);
+      if (rightHandSock) {
+        const sweepYaw = -0.22 - wind * 0.95 + strike * 1.48;
+        _vUp.set(Math.sin(sweepYaw) * 0.85, 0.48 - strike * 0.25, Math.cos(sweepYaw) * 0.85).normalize();
+        _vAim.set(Math.cos(sweepYaw), -0.16, -Math.sin(sweepYaw)).normalize();
         alignHandSocket(bones.RightHand, rightHandSock, _vAim, _vUp, model, 0.92);
       }
-    } else {
-      // Sweeping horizontal decapitating slash!
+    } else if (swingVariant === 2) {
+      // 2: LEFT-TO-RIGHT BACKHAND RIP
       _vTarget.set(
-        _vShR.x + armLenR * (-0.12 - 0.42 * wind + 0.68 * strike),
-        _vShR.y + armLenR * (-0.16 + 0.18 * wind - 0.08 * strike) + breath * 0.02,
-        _vShR.z + armLenR * (0.46 - 0.18 * wind + 0.40 * strike)
+        _vShR.x + armLenR * (idleX + 0.56 * wind - 0.42 * strike),
+        _vShR.y + armLenR * (idleY + 0.18 * wind + 0.08 * strike),
+        _vShR.z + armLenR * (idleZ + 0.08 * wind + 0.36 * strike)
       );
-      _vPolePos.copy(_vShR).add(_vUp.set(-0.60, -0.10 + 0.25 * wind, -0.35));
+      _vPolePos.copy(_vShR).add(_vUp.set(-0.48, -0.30, -0.20));
       solveTwoBoneIK(bones.RightArm, bones.RightForeArm, bones.RightHand, _vTarget, _vPolePos, model);
-
       if (rightHandSock) {
-        const sweepYaw = -0.25 - wind * 0.95 + strike * 1.45;
-        _vUp.set(Math.sin(sweepYaw) * 0.85, 0.48 - strike * 0.25, Math.cos(sweepYaw) * 0.85).normalize();
-        _vAim.set(Math.cos(sweepYaw), -0.15, -Math.sin(sweepYaw)).normalize();
+        const backYaw = -0.18 + wind * 1.10 - strike * 1.35;
+        _vUp.set(Math.sin(backYaw) * 0.84, 0.46, Math.cos(backYaw) * 0.84).normalize();
+        _vAim.set(-Math.cos(backYaw), 0.12, Math.sin(backYaw)).normalize();
         alignHandSocket(bones.RightHand, rightHandSock, _vAim, _vUp, model, 0.90);
+      }
+    } else {
+      // 3: EXPLOSIVE WARBAND FORWARD PISTON THRUST!
+      _vTarget.set(
+        _vShR.x + armLenR * (idleX - 0.05 * wind + 0.18 * strike),
+        _vShR.y + armLenR * (idleY - 0.12 * wind + 0.26 * strike),
+        _vShR.z + armLenR * (idleZ - 0.42 * wind + 0.52 * strike)
+      );
+      _vPolePos.copy(_vShR).add(_vUp.set(-0.45, -0.45, -0.45));
+      solveTwoBoneIK(bones.RightArm, bones.RightForeArm, bones.RightHand, _vTarget, _vPolePos, model);
+      if (rightHandSock) {
+        // Point sword tip DEAD-STRAIGHT FORWARD along +Z during piston stab!
+        const stabPitch = 0.42 + wind * 0.68 + strike * 1.05;
+        _vUp.set(-0.08, Math.cos(stabPitch), Math.sin(stabPitch)).normalize();
+        _vAim.set(0, -Math.sin(stabPitch), Math.cos(stabPitch)).normalize();
+        alignHandSocket(bones.RightHand, rightHandSock, _vAim, _vUp, model, 0.94);
       }
     }
   }
@@ -573,6 +626,7 @@ export function createCombatAnimator(model, bones, opts = {}) {
     const c = blocked ? 0.65 * stanceMirror : Math.sin(climbPhase);
     const lLift = Math.max(0, c);
     const rLift = Math.max(0, -c);
+    const blk = shieldBlock * shieldBlock;
 
     if (bones.Hips) {
       bones.Hips.position.y = bindHipsPos.y - 5.8 + Math.abs(c) * 3.2;
@@ -590,8 +644,8 @@ export function createCombatAnimator(model, bones, opts = {}) {
     rot('RightFoot', -0.10 - rLift * 0.16, 0, 0);
 
     const swingSin = Math.sin(swingAnim * Math.PI);
-    rot('Spine', 0.10 + swingSin * 0.12, -c * 0.10, 0);
-    rot('Spine01', 0.10 + swingSin * 0.10, -c * 0.10 + swingSin * 0.24, 0);
+    rot('Spine', 0.10 + swingSin * 0.12 - blk * 0.08, -c * 0.10, 0);
+    rot('Spine01', 0.10 + swingSin * 0.10 - blk * 0.10, -c * 0.10 + swingSin * 0.24, 0);
     rot('Spine02', 0.06, 0, 0);
     rot('neck', -0.18, 0, 0);
     rot('Head', -0.36, c * 0.08, 0);
@@ -599,17 +653,16 @@ export function createCombatAnimator(model, bones, opts = {}) {
     getPosInModel(bones.LeftArm, model, _vShL);
     getPosInModel(bones.RightArm, model, _vShR);
 
-    // Left Arm IK: either braced defensively shielding against plunging arrows, OR physically grabbing upper ladder rung!
     if (shieldUp) {
       _vTarget.set(
         _vShL.x - armLenL * 0.12,
-        _vShL.y + armLenL * (0.14 + (blocked ? 0.08 : 0)),
-        _vShL.z + armLenL * 0.52
+        _vShL.y + armLenL * (0.14 + (blocked ? 0.08 : 0) - blk * 0.12),
+        _vShL.z + armLenL * (0.52 - blk * 0.15)
       );
       _vPolePos.copy(_vShL).add(_vUp.set(0.45, -0.38, -0.05));
       solveTwoBoneIK(bones.LeftArm, bones.LeftForeArm, bones.LeftHand, _vTarget, _vPolePos, model);
       if (leftHandSock) {
-        _vAim.set(0.12, 0.34, 0.93).normalize();
+        _vAim.set(0.12, 0.34 + blk * 0.16, 0.93).normalize();
         _vUp.set(0, 1, 0);
         alignHandSocket(bones.LeftHand, leftHandSock, _vAim, _vUp, model, 1.0);
       }
@@ -623,20 +676,19 @@ export function createCombatAnimator(model, bones, opts = {}) {
       solveTwoBoneIK(bones.LeftArm, bones.LeftForeArm, leftHandSock || bones.LeftHand, _vTarget, _vPolePos, model);
     }
 
-    // Right Arm IK: grabs opposite wooden rung (opposite LeftLeg!) or slashes fiercely upward when jammed at parapet!
     if (swingAnim > 0.02) {
       _vTarget.set(
-        _vShR.x + armLenR * (-0.08 + swingSin * 0.32),
-        _vShR.y + armLenR * (0.18 + swingSin * 0.45),
-        _vShR.z + armLenR * (0.48 + swingSin * 0.28)
+        _vShR.x + armLenR * (-0.10 + swingSin * 0.34),
+        _vShR.y + armLenR * (0.20 + swingSin * 0.48),
+        _vShR.z + armLenR * (0.48 + swingSin * 0.30)
       );
       _vPolePos.copy(_vShR).add(_vUp.set(-0.50, -0.25, -0.15));
       solveTwoBoneIK(bones.RightArm, bones.RightForeArm, bones.RightHand, _vTarget, _vPolePos, model);
       if (rightHandSock) {
-        const tilt = 0.35 + swingSin * 0.85;
+        const tilt = 0.35 + swingSin * 0.88;
         _vUp.set(0, Math.cos(tilt), Math.sin(tilt)).normalize();
         _vAim.set(0, -Math.sin(tilt), Math.cos(tilt)).normalize();
-        alignHandSocket(bones.RightHand, rightHandSock, _vAim, _vUp, model, 0.88);
+        alignHandSocket(bones.RightHand, rightHandSock, _vAim, _vUp, model, 0.90);
       }
     } else {
       _vTarget.set(
@@ -646,13 +698,20 @@ export function createCombatAnimator(model, bones, opts = {}) {
       );
       _vPolePos.copy(_vShR).add(_vUp.set(-0.42, -0.45, -0.05));
       solveTwoBoneIK(bones.RightArm, bones.RightForeArm, rightHandSock || bones.RightHand, _vTarget, _vPolePos, model);
+      // Keep sword/axe aligned neatly upward along the wooden ladder rails while climbing!
+      if (rightHandSock) {
+        _vUp.set(-0.18, 0.92, 0.35).normalize();
+        _vAim.set(0, -0.35, 0.94).normalize();
+        alignHandSocket(bones.RightHand, rightHandSock, _vAim, _vUp, model, 0.72);
+      }
     }
   }
 
   // ==================== 4. SPRINTING OVERLAY (ON TOP OF MIXAMO 'run' CLIP) ====================
 
   function _poseRunOverlay(swingAnim, shieldUp) {
-    rot('Spine01', 0.10, 0, 0);
+    const blk = shieldBlock * shieldBlock;
+    rot('Spine01', 0.10 - blk * 0.10, 0, 0);
     rot('Head', -0.08, 0, 0);
 
     getPosInModel(bones.LeftArm, model, _vShL);
@@ -661,13 +720,13 @@ export function createCombatAnimator(model, bones, opts = {}) {
     if (shieldUp) {
       _vTarget.set(
         _vShL.x - armLenL * 0.14,
-        _vShL.y - armLenL * 0.32,
-        _vShL.z + armLenL * 0.52
+        _vShL.y - armLenL * (0.32 - blk * 0.10),
+        _vShL.z + armLenL * (0.52 - blk * 0.14)
       );
       _vPolePos.copy(_vShL).add(_vUp.set(0.50, -0.42, -0.15));
       solveTwoBoneIK(bones.LeftArm, bones.LeftForeArm, bones.LeftHand, _vTarget, _vPolePos, model);
       if (leftHandSock) {
-        _vAim.set(0.24, 0.02, 0.97).normalize();
+        _vAim.set(0.24, 0.02 + blk * 0.14, 0.97).normalize();
         _vUp.set(0, 1, 0);
         alignHandSocket(bones.LeftHand, leftHandSock, _vAim, _vUp, model, 1.0);
       }
@@ -678,9 +737,8 @@ export function createCombatAnimator(model, bones, opts = {}) {
       _vPolePos.copy(_vShR).add(_vUp.set(-0.5, -0.25, -0.2));
       solveTwoBoneIK(bones.RightArm, bones.RightForeArm, bones.RightHand, _vTarget, _vPolePos, model);
     } else if (rightHandSock) {
-      // Carry weapon cleanly forward-low while sprinting across siege mud!
-      _vUp.set(-0.15, 0.72, 0.68).normalize();
-      _vAim.set(0, -0.68, 0.72).normalize();
+      _vUp.set(-0.18, 0.72, 0.67).normalize();
+      _vAim.set(0, -0.67, 0.72).normalize();
       alignHandSocket(bones.RightHand, rightHandSock, _vAim, _vUp, model, 0.65);
     }
   }
@@ -787,6 +845,7 @@ export function createCombatAnimator(model, bones, opts = {}) {
   return {
     phaseSeed,
     triggerStagger,
+    triggerShieldBlock,
     updateAlive,
     updateDeath,
   };

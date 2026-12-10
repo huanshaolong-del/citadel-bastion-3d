@@ -85,16 +85,42 @@ export class MedievalFoleyAudio {
     const SR = 22050;
     const ur = (r, a, b) => a + r() * (b - a);
 
-    // 1. Bow draw creak
+    // 1. Bow draw creak (taut oiled yew & leather tension!)
     {
-      const r = mulberry32(19), n = Math.floor(SR * 0.42), out = new Float32Array(n);
-      const bp1 = new Biquad('bp', 680, 6.0, SR), bp2 = new Biquad('bp', 1320, 5.0, SR);
+      const r = mulberry32(19), n = Math.floor(SR * 0.48), out = new Float32Array(n);
+      const bp1 = new Biquad('bp', 640, 6.2, SR), bp2 = new Biquad('bp', 1280, 5.2, SR);
       for (let i = 0; i < n; i++) {
-        const t = i / SR, pulse = Math.sin(t * 95 + Math.sin(t * 17) * 4) > 0.72 ? 1 : 0.15;
-        const nz = (r() * 2 - 1) * pulse, env = Math.sin((t / 0.42) * Math.PI);
-        out[i] = (bp1.step(nz) * 0.55 + bp2.step(nz) * 0.35) * env * 0.7;
+        const t = i / SR, pulse = Math.sin(t * 92 + Math.sin(t * 16) * 4) > 0.70 ? 1 : 0.14;
+        const nz = (r() * 2 - 1) * pulse, env = Math.sin((t / 0.48) * Math.PI);
+        out[i] = (bp1.step(nz) * 0.56 + bp2.step(nz) * 0.34) * env * 0.72;
       }
       this.buffers.bow_draw = [this._toBuf(out, SR)];
+    }
+
+    // 1b. Crisp Arrow Nock: leather quiver brush + sharp wooden click onto linen bowstring!
+    {
+      const r = mulberry32(37), n = Math.floor(SR * 0.22), out = new Float32Array(n);
+      const bpSlide = new Biquad('bp', 1850, 1.8, SR), bpClick = new Biquad('bp', 3100, 4.5, SR);
+      for (let i = 0; i < n; i++) {
+        const t = i / SR;
+        const slideEnv = t < 0.13 ? Math.sin((t / 0.13) * Math.PI) * 0.32 : 0;
+        const clickEnv = t >= 0.13 ? Math.exp(-(t - 0.13) * 68) * 1.1 : 0;
+        const nz = r() * 2 - 1;
+        out[i] = bpSlide.step(nz) * slideEnv + bpClick.step(nz) * clickEnv;
+      }
+      this.buffers.arrow_nock = [this._toBuf(out, SR)];
+    }
+
+    // 1c. Heavy Yew Over-Draw Strain Creak (Warband arm-fatigue audio cue!)
+    {
+      const r = mulberry32(53), n = Math.floor(SR * 0.34), out = new Float32Array(n);
+      const bp = new Biquad('bp', 420, 8.5, SR);
+      for (let i = 0; i < n; i++) {
+        const t = i / SR, pulse = Math.sin(t * 58 + Math.sin(t * 11) * 3) > 0.65 ? 1 : 0.12;
+        const env = Math.sin((t / 0.34) * Math.PI);
+        out[i] = bp.step((r() * 2 - 1) * pulse) * env * 0.68;
+      }
+      this.buffers.bow_strain = [this._toBuf(out, SR)];
     }
 
     // 2. Karplus-Strong heavy yew warbow release + arrow air zip (3 variations)

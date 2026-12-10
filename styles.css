@@ -66,6 +66,16 @@ html, body {
 
 #reticle.full-draw .ret-prong {
   background: #ffd166;
+  box-shadow: 0 0 6px rgba(255, 209, 102, 0.9), 0 0 3px #000;
+}
+
+#reticle.fatigued .ret-prong {
+  background: #ff6b4a;
+  box-shadow: 0 0 6px rgba(255, 80, 50, 0.9), 0 0 3px #000;
+}
+
+#reticle.nocking {
+  opacity: 0.42;
 }
 
 /* Crimson/Gold Hitmarker X */

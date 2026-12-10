@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FORTRESS, createAssets, buildFortress, createArrowMesh, createFirstPersonBow } from './models.js';
-import { createHumanWarrior } from './characters.js';
+import { createHumanWarrior, extractFirstPersonBowArm } from './characters.js';
 
 const GRAVITY = 18.5;
 const MAX_ACTIVE_ENEMIES = 38;
@@ -68,7 +68,7 @@ export class Siege3DGame {
     this.assets = createAssets();
     this.animProps = buildFortress(this.scene, this.assets);
 
-    // Dedicated First-Person Viewmodel Pass (Classic Warband / CS 1.5 style: zero wall clipping!)
+    // Dedicated First-Person Viewmodel Pass (Classic Warband / Bannerlord: zero wall clipping!)
     this.vmScene = new THREE.Scene();
     this.vmCamera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.04, 6);
     this.vmScene.add(new THREE.HemisphereLight(0xe4edf8, 0x705b46, 1.65));
@@ -78,7 +78,8 @@ export class Siege3DGame {
     const vmFill = new THREE.DirectionalLight(0xb8c8de, 1.15);
     vmFill.position.set(-1.8, 0.8, 1.6);
     this.vmScene.add(vmFill);
-    this.fpBow = createFirstPersonBow(this.assets);
+    const fpArmMesh = extractFirstPersonBowArm(this.charLib, this.assets.skyReflectTex);
+    this.fpBow = createFirstPersonBow(this.assets, fpArmMesh);
     this.vmScene.add(this.fpBow.root);
 
     // Game State
@@ -107,12 +108,20 @@ export class Siege3DGame {
     this.pointerLocked = false;
     this.keys = new Set();
 
-    // Bow Draw State
+    // Authentic Mount & Blade Warband / Bannerlord First-Person Archery State
     this.drawing = false;
-    this.drawCharge = 0;
+    this.queuedDraw = false;
+    this.drawCharge = 0;      // 0..1 tension
+    this.drawHoldTime = 0;    // seconds held near full draw (>2.2s triggers Warband arm fatigue!)
+    this.drawFatigue = 0;     // 0..1 muscle tremor & reticle re-expansion
+    this.nockProgress = 1.0;  // 0..1 quiver-to-string arrow nock reload (1 = ready)
+    this._nockSoundPlayed = true;
+    this._strainSoundCd = 0;
     this.bowRecoil = 0;
     this.recoilPitch = 0;
-    this.autoFirePlayerWhenIdle = false; // Optional idle assist in FP
+    this.walkBob = 0;
+    this.spreadAngle = 0.045; // live angular reticle spread in radians
+    this.autoFirePlayerWhenIdle = false;
 
     // Commander Abilities
     this.volleyCd = 0;
@@ -368,44 +377,76 @@ export class Siege3DGame {
   beginBowDraw() {
     this.audio.unlock();
     if (this.drawing) return;
+    if (this.nockProgress < 0.98) {
+      this.queuedDraw = true;
+      return;
+    }
     this.drawing = true;
-    this.drawCharge = 0.08;
-    this.audio.play('bow_draw', { gain: 0.55, priority: true });
+    this.queuedDraw = false;
+    this.drawCharge = 0.06;
+    this.drawHoldTime = 0;
+    this.drawFatigue = 0;
+    this.audio.play('bow_draw', { gain: 0.58, priority: true });
+  }
+
+  cancelBowDraw() {
+    this.queuedDraw = false;
+    if (!this.drawing) return;
+    this.drawing = false;
+    this.drawCharge = 0;
+    this.drawHoldTime = 0;
+    this.drawFatigue = 0;
+    this.audio.play('arrow_nock', { gain: 0.35, rate: 0.85, priority: true });
   }
 
   releaseBowDraw(clickNdcX = 0, clickNdcY = 0) {
+    this.queuedDraw = false;
     if (!this.drawing) return;
     this.drawing = false;
-    const charge = clamp(this.drawCharge, 0.25, 1.0);
+    const charge = clamp(this.drawCharge, 0.22, 1.0);
+    const spread = this.camMode === 'fp' ? this.spreadAngle : 0.004;
     this.drawCharge = 0;
-    this.bowRecoil = 1.0;
-    this.recoilPitch = 0.018 * charge;
+    this.drawHoldTime = 0;
+    this.drawFatigue = 0;
 
-    // Launch real 3D arrow from camera (exact center ray in FP, or clicked ray in Watch cameras!)
+    // Physical release recoil + trigger authentic quiver-to-string arrow nock reload!
+    this.bowRecoil = 0.55 + charge * 0.45;
+    this.recoilPitch = 0.011 + charge * 0.017;
+    this.nockProgress = 0;
+    this._nockSoundPlayed = false;
+
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(
       new THREE.Vector2(this.camMode === 'fp' ? 0 : clickNdcX, this.camMode === 'fp' ? 0 : clickNdcY),
       this.camera
     );
 
-    const origin = this.camera.position.clone().addScaledVector(raycaster.ray.direction, 0.7);
-    if (this.camMode === 'fp') origin.y -= 0.08;
+    const origin = this.camera.position.clone().addScaledVector(raycaster.ray.direction, 0.72);
+    if (this.camMode === 'fp') origin.y -= 0.06;
 
-    // Slight upward lead elevation so crosshair feels razor-sharp at 15–35m like Warband!
+    // Authentic Warband ballistic arc + reticle-matched dispersion (golden sweet-spot = razor-sharp sniper!)
     const dir = raycaster.ray.direction.clone();
-    dir.y += 0.025;
+    if (spread > 0.001) {
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.sqrt(Math.random()) * spread;
+      const right = new THREE.Vector3().crossVectors(dir, THREE.Object3D.DEFAULT_UP).normalize();
+      const up = new THREE.Vector3().crossVectors(right, dir).normalize();
+      dir.addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r);
+    }
+    dir.y += 0.018 + (1 - charge) * 0.018;
     dir.normalize();
 
-    const speed = 38 + charge * 30;
+    const speed = 26 + charge * 40;
+    const dmg = Math.round(54 + charge * charge * 136);
     this._spawnArrow({
       origin,
       vel: dir.multiplyScalar(speed),
       fromDefender: true,
       isPlayer: true,
-      dmg: Math.round(78 + charge * 98),
+      dmg,
       sourceName: '领主',
     });
-    this.audio.play('bow_release', { gain: 0.85, rate: 0.94 + charge * 0.14, priority: true });
+    this.audio.play('bow_release', { gain: 0.75 + charge * 0.22, rate: 0.88 + charge * 0.20, priority: true });
   }
 
   triggerVolley() {
@@ -526,7 +567,7 @@ export class Siege3DGame {
 
   // ==================== PROJECTILES & VISCERAL HITBOXES ====================
   _spawnArrow({ origin, vel, fromDefender, isPlayer = false, dmg, sourceName }) {
-    const mesh = createArrowMesh(this.assets, { isPlayer, fromDefender });
+    const mesh = createArrowMesh(this.assets, { isPlayer, fromDefender, showTrail: isPlayer });
     mesh.position.copy(origin);
     mesh.lookAt(origin.x + vel.x, origin.y + vel.y, origin.z + vel.z);
     this.scene.add(mesh);
@@ -816,29 +857,68 @@ export class Siege3DGame {
   }
 
   _updateCameraAndViewmodel(dt) {
-    this.bowRecoil = Math.max(0, this.bowRecoil - dt * 5.2);
-    this.recoilPitch = Math.max(0, this.recoilPitch - dt * 0.12);
+    this.bowRecoil = Math.max(0, this.bowRecoil - dt * 4.2);
+    this.recoilPitch = Math.max(0, this.recoilPitch - dt * 0.11);
+    this._strainSoundCd = Math.max(0, this._strainSoundCd - dt);
 
+    // 1. Quiver-to-String Arrow Nock Reload (0.40s) with crisp arrow_nock audio click!
+    if (this.nockProgress < 1.0) {
+      this.nockProgress = Math.min(1.0, this.nockProgress + dt * 2.5);
+      if (!this._nockSoundPlayed && this.nockProgress >= 0.42) {
+        this._nockSoundPlayed = true;
+        this.audio.play('arrow_nock', { gain: 0.48, priority: true });
+      }
+      if (this.nockProgress >= 0.99 && this.queuedDraw) {
+        this.beginBowDraw();
+      }
+    }
+
+    // 2. Authentic Mount & Blade Draw Sweet-Spot -> Over-Draw Muscle Fatigue (>2.2s)!
     if (this.drawing) {
-      this.drawCharge = Math.min(1.0, this.drawCharge + dt * 1.45);
+      this.drawCharge = Math.min(1.0, this.drawCharge + dt * 1.38);
+      if (this.drawCharge >= 0.95) {
+        this.drawHoldTime += dt;
+        if (this.drawHoldTime > 2.2) {
+          this.drawFatigue = clamp((this.drawHoldTime - 2.2) / 2.4, 0, 1);
+          if (this._strainSoundCd <= 0 && this.drawFatigue > 0.12) {
+            this._strainSoundCd = 0.85;
+            this.audio.play('bow_strain', { gain: 0.35 + this.drawFatigue * 0.3, priority: true });
+          }
+        }
+      }
+    } else {
+      this.drawHoldTime = 0;
+      this.drawFatigue = Math.max(0, this.drawFatigue - dt * 4.5);
     }
 
     // Smooth Warband FOV zoom (Shift or Right Mouse in FP)
-    const desiredFov = this.camMode === 'fp' ? (this.zooming ? 34 : this.drawing ? 60 : 68) : this.targetFov;
+    const desiredFov = this.camMode === 'fp'
+      ? (this.zooming ? 34 : this.drawing ? (68 - this.drawCharge * 9) : 68)
+      : this.targetFov;
     if (Math.abs(this.camera.fov - desiredFov) > 0.1) {
       this.camera.fov += (desiredFov - this.camera.fov) * Math.min(1, dt * 10);
       this.camera.updateProjectionMatrix();
     }
 
     if (this.camMode === 'fp') {
-      // WASD walk smoothly along the 66m stone castle rampart!
-      const moveSpeed = 6.2;
+      // WASD walk smoothly along the 66m stone castle rampart! (slightly slower while drawing heavy warbow like Warband)
+      const moveSpeed = this.drawing ? 3.4 : 6.2;
       const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
       const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
-      if (this.keys.has('KeyW')) this.playerPos.addScaledVector(fwd, moveSpeed * dt);
-      if (this.keys.has('KeyS')) this.playerPos.addScaledVector(fwd, -moveSpeed * dt);
-      if (this.keys.has('KeyD')) this.playerPos.addScaledVector(right, moveSpeed * dt);
-      if (this.keys.has('KeyA')) this.playerPos.addScaledVector(right, -moveSpeed * dt);
+      let moving = false;
+      if (this.keys.has('KeyW')) { this.playerPos.addScaledVector(fwd, moveSpeed * dt); moving = true; }
+      if (this.keys.has('KeyS')) { this.playerPos.addScaledVector(fwd, -moveSpeed * dt); moving = true; }
+      if (this.keys.has('KeyD')) { this.playerPos.addScaledVector(right, moveSpeed * dt); moving = true; }
+      if (this.keys.has('KeyA')) { this.playerPos.addScaledVector(right, -moveSpeed * dt); moving = true; }
+      this.walkBob += ((moving ? 1 : 0) - this.walkBob) * Math.min(1, dt * 9);
+
+      // Compute exact Warband angular reticle spread (sweet-spot standing = 0.0025 rad; moving / under-draw / fatigue widens!)
+      const baseSpread = this.drawing
+        ? 0.0025 + Math.pow(1 - this.drawCharge, 1.7) * 0.048 + this.drawFatigue * 0.036
+        : 0.048;
+      const movePenalty = this.walkBob * (this.drawing ? 0.018 : 0.012);
+      const targetSpread = baseSpread + movePenalty;
+      this.spreadAngle += (targetSpread - this.spreadAngle) * Math.min(1, dt * 14);
 
       // Keep player safely on the stone ramparts & flanking towers!
       this.playerPos.x = clamp(this.playerPos.x, -33.5, 33.5);
@@ -847,19 +927,23 @@ export class Siege3DGame {
       const floorY = onTower ? FORTRESS.TOWER_HEIGHT + 2.05 : FORTRESS.WALL_HEIGHT + 2.05;
       this.playerPos.y += (floorY - this.playerPos.y) * Math.min(1, dt * 8);
 
-      this.camera.position.copy(this.playerPos);
+      // Subtle camera fatigue tremor + footstep head-bob when walking/over-drawing
+      const camBobY = Math.abs(Math.sin(this.battleTime * 7.5)) * 0.035 * this.walkBob;
+      const fatJitterX = this.drawFatigue * Math.sin(this.battleTime * 23) * 0.0045;
+      const fatJitterY = this.drawFatigue * Math.cos(this.battleTime * 19) * 0.0045;
+      this.camera.position.set(this.playerPos.x, this.playerPos.y + camBobY, this.playerPos.z);
       this.camera.rotation.order = 'YXZ';
-      this.camera.rotation.y = this.yaw;
-      this.camera.rotation.x = clamp(this.pitch + this.recoilPitch, -1.3, 0.9);
+      this.camera.rotation.y = this.yaw + fatJitterX;
+      this.camera.rotation.x = clamp(this.pitch + this.recoilPitch + fatJitterY, -1.3, 0.9);
       this.camera.rotation.z = 0;
 
-      // Animate 3D First-Person Warbow draw, 3D bowstring tension & subtle zoom FOV
-      const vmDesiredFov = this.zooming ? 50 : this.drawing ? 58 : 62;
+      // Animate 3D First-Person Gloved Warbow draw, quiver nock, fatigue tremor & string vibration!
+      const vmDesiredFov = this.zooming ? 50 : this.drawing ? (62 - this.drawCharge * 6) : 62;
       if (Math.abs(this.vmCamera.fov - vmDesiredFov) > 0.1) {
         this.vmCamera.fov += (vmDesiredFov - this.vmCamera.fov) * Math.min(1, dt * 10);
         this.vmCamera.updateProjectionMatrix();
       }
-      this.fpBow.updateDraw(this.drawCharge, this.bowRecoil, this.battleTime);
+      this.fpBow.updateDraw(this.drawCharge, this.bowRecoil, this.nockProgress, this.drawFatigue, this.walkBob, this.battleTime);
     } else if (this.camMode === 'breach') {
       // ICONIC AFK WATCH CAMERA: Framing wall-top Nord shield wall + central ladder meat-grinder!
       const sway = Math.sin(this.battleTime * 0.45) * 0.45;
@@ -1170,8 +1254,9 @@ export class Siege3DGame {
   }
 
   _damageDefender(d, dmg) {
-    // High shield block chance for Shield Wall!
+    // High shield block chance for Shield Wall (with physical shield-jolt recoil!)
     if (d.kind === 'shield' && Math.random() < 0.78) {
+      d.rig.triggerShieldBlock?.();
       this.audio.play('shield_thunk', { gain: 0.28, dist: Math.hypot(d.x - this.camera.position.x, d.z - this.camera.position.z), minGapMs: 120 });
       return;
     }
@@ -1239,6 +1324,7 @@ export class Siege3DGame {
             const blockChance = e.hasShield && e.shieldHp > 0 ? (isFlank ? 0.18 : 0.62) : 0;
             if (Math.random() < blockChance) {
               e.shieldHp -= a.dmg;
+              e.rig.triggerShieldBlock?.();
               const camDist = a.pos.distanceTo(this.camera.position);
               const pan = clamp((a.pos.x - this.camera.position.x) / 20, -0.85, 0.85);
               this.audio.play('shield_thunk', { gain: a.isPlayer ? 0.8 : 0.42, dist: a.isPlayer ? 0 : camDist, pan, minGapMs: 55 });

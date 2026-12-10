@@ -203,6 +203,115 @@ function _getFactionMaterial(tmpl, tintKey, skyReflectTex) {
   return mat;
 }
 
+/**
+ * Extract the REAL 865-triangle photographic brushed-steel Knight Left Gauntlet & Vambrace
+ * directly from the loaded `armored-knight.glb` (0 extra KB download!) baked cleanly into
+ * anatomical left-palm space: (0,0,0)=palm center, +Z=fingertips, -Z=forearm/elbow, +Y=thumb up!
+ */
+export function extractFirstPersonBowArm(charLib, skyReflectTex) {
+  const tmpl = charLib?.knight;
+  if (!tmpl?.scene) return null;
+
+  tmpl.scene.updateMatrixWorld(true);
+  const bones = _collectBones(tmpl.scene);
+  if (!bones.LeftForeArm || !bones.LeftHand) return null;
+
+  let skinned = null;
+  tmpl.scene.traverse((o) => {
+    if (o.isSkinnedMesh && !skinned) skinned = o;
+  });
+  if (!skinned || !skinned.skeleton) return null;
+
+  // Build anatomical palm-center frame in bind-pose meters
+  const pF = new THREE.Vector3();
+  const pH = new THREE.Vector3();
+  bones.LeftForeArm.getWorldPosition(pF);
+  bones.LeftHand.getWorldPosition(pH);
+  const basisZ = pH.clone().sub(pF).normalize();
+  const basisY = new THREE.Vector3(0, 0, 1).addScaledVector(basisZ, -basisZ.z).normalize();
+  const basisX = new THREE.Vector3().crossVectors(basisY, basisZ).normalize();
+  basisY.crossVectors(basisZ, basisX).normalize();
+  const palmW = new THREE.Vector3(0, 7.5, 0).applyMatrix4(bones.LeftHand.matrixWorld);
+
+  const mSock = new THREE.Matrix4().makeBasis(basisX, basisY, basisZ).setPosition(palmW);
+  const mSockInv = mSock.clone().invert();
+  const normMat = new THREE.Matrix3().getNormalMatrix(mSockInv);
+
+  // Identify skeleton joint indices belonging to LeftArm, LeftForeArm & LeftHand
+  const armJoints = new Set();
+  skinned.skeleton.bones.forEach((b, idx) => {
+    if (/^Left(Arm|ForeArm|Hand)/i.test(b.name)) armJoints.add(idx);
+  });
+
+  const geo = skinned.geometry;
+  const posAttr = geo.getAttribute('position');
+  const normAttr = geo.getAttribute('normal');
+  const uvAttr = geo.getAttribute('uv');
+  const siAttr = geo.getAttribute('skinIndex');
+  const swAttr = geo.getAttribute('skinWeight');
+  const idxAttr = geo.getIndex();
+  if (!posAttr || !siAttr || !swAttr || !idxAttr) return null;
+
+  const isArmVert = (v) => {
+    let w = 0;
+    if (armJoints.has(siAttr.getX(v))) w += swAttr.getX(v);
+    if (armJoints.has(siAttr.getY(v))) w += swAttr.getY(v);
+    if (armJoints.has(siAttr.getZ(v))) w += swAttr.getZ(v);
+    if (armJoints.has(siAttr.getW(v))) w += swAttr.getW(v);
+    return w > 0.45;
+  };
+
+  const vertRemap = new Map();
+  const outPos = [];
+  const outNorm = [];
+  const outUv = [];
+  const outIdx = [];
+  const vTmp = new THREE.Vector3();
+  const nTmp = new THREE.Vector3();
+
+  const addVert = (orig) => {
+    let ni = vertRemap.get(orig);
+    if (ni !== undefined) return ni;
+    ni = outPos.length / 3;
+    vertRemap.set(orig, ni);
+    vTmp.fromBufferAttribute(posAttr, orig).applyMatrix4(mSockInv);
+    outPos.push(vTmp.x, vTmp.y, vTmp.z);
+    if (normAttr) {
+      nTmp.fromBufferAttribute(normAttr, orig).applyMatrix3(normMat).normalize();
+      outNorm.push(nTmp.x, nTmp.y, nTmp.z);
+    } else {
+      outNorm.push(0, 1, 0);
+    }
+    if (uvAttr) {
+      outUv.push(uvAttr.getX(orig), uvAttr.getY(orig));
+    } else {
+      outUv.push(0, 0);
+    }
+    return ni;
+  };
+
+  for (let i = 0; i < idxAttr.count; i += 3) {
+    const a = idxAttr.getX(i);
+    const b = idxAttr.getX(i + 1);
+    const c = idxAttr.getX(i + 2);
+    if (isArmVert(a) && isArmVert(b) && isArmVert(c)) {
+      outIdx.push(addVert(a), addVert(b), addVert(c));
+    }
+  }
+  if (outIdx.length === 0) return null;
+
+  const armGeo = new THREE.BufferGeometry();
+  armGeo.setAttribute('position', new THREE.Float32BufferAttribute(outPos, 3));
+  armGeo.setAttribute('normal', new THREE.Float32BufferAttribute(outNorm, 3));
+  armGeo.setAttribute('uv', new THREE.Float32BufferAttribute(outUv, 2));
+  armGeo.setIndex(outIdx);
+
+  const mat = _getFactionMaterial(tmpl, 'def_hero', skyReflectTex);
+  const mesh = new THREE.Mesh(armGeo, mat);
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
 function _createBoneSocket(bone, quat, palmOffsetCm = 0) {
   const socket = new THREE.Group();
   if (palmOffsetCm !== 0) socket.position.set(0, palmOffsetCm, 0); // offset along bone +Y into exact palm center!
@@ -505,6 +614,7 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
     shadowDecal,
     triggerHeadSnap() { combatAnim.triggerStagger(true); },
     triggerStagger(isHead = false) { combatAnim.triggerStagger(isHead); },
+    triggerShieldBlock() { combatAnim.triggerShieldBlock(); },
     updateRig,
     updateDeath,
   };

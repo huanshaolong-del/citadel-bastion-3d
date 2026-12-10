@@ -150,6 +150,11 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('pointerdown', (e) => {
   audio.unlock();
   if (e.button === 2) {
+    if (game.drawing) {
+      // Classic Mount & Blade Warband: Right-click while drawing cleanly lets down bow & cancels shot!
+      game.cancelBowDraw();
+      return;
+    }
     if (game.camMode === 'fp') {
       game.zooming = true;
       draggingLook = true;
@@ -183,11 +188,15 @@ window.addEventListener('pointerup', (e) => {
     draggingLook = false;
     game.zooming = false;
   }
-  if (e.button === 0 && game.drawing) {
-    const rect = canvas.getBoundingClientRect();
-    const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-    game.releaseBowDraw(ndcX, ndcY);
+  if (e.button === 0) {
+    if (game.drawing) {
+      const rect = canvas.getBoundingClientRect();
+      const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      game.releaseBowDraw(ndcX, ndcY);
+    } else {
+      game.queuedDraw = false;
+    }
   }
 });
 
@@ -221,10 +230,12 @@ function animate(now) {
 
   game.update(dt);
 
-  // Update dynamic Warband 4-prong bow reticle tightness!
-  const gapPx = game.drawing ? Math.max(4, 18 - game.drawCharge * 14) : 18;
+  // Authentic Mount & Blade 4-prong dynamic bow reticle matching live angular dispersion!
+  const gapPx = Math.max(3.5, Math.min(34, 2.5 + game.spreadAngle * 420));
   reticle.style.setProperty('--gap', `${gapPx.toFixed(1)}px`);
-  reticle.classList.toggle('full-draw', game.drawCharge >= 0.85);
+  reticle.classList.toggle('full-draw', game.drawing && game.drawCharge >= 0.85 && game.drawFatigue < 0.12);
+  reticle.classList.toggle('fatigued', game.drawing && game.drawFatigue >= 0.12);
+  reticle.classList.toggle('nocking', game.nockProgress < 0.96);
 
   hudAcc += dt;
   if (hudAcc >= 0.16) {

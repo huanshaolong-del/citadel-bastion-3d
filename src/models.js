@@ -1005,7 +1005,7 @@ function _buildSiegeLadder(scene, lad, mats) {
 
 // ==================== 3-VANE FEATHERED BROADHEAD ARROW ====================
 
-export function createArrowMesh(assets, { isPlayer = false, fromDefender = true } = {}) {
+export function createArrowMesh(assets, { isPlayer = false, fromDefender = true, showTrail = false } = {}) {
   const { mats, geos } = assets;
   const g = new THREE.Group();
   const shaft = new THREE.Mesh(geos.arrowShaft, isPlayer ? mats.arrowGoldShaft : mats.arrowShaft);
@@ -1020,6 +1020,26 @@ export function createArrowMesh(assets, { isPlayer = false, fromDefender = true 
     vane.position.set(0, 0, -0.38);
     vane.rotation.z = (i * Math.PI * 2) / 3;
     g.add(vane);
+  }
+
+  // Subtle Mount & Blade ballistic flight wake on live player arrows (helps read gravity drop & lead moving climbers!)
+  if (isPlayer && showTrail) {
+    if (!geos._arrowTrail) {
+      geos._arrowTrail = new THREE.ConeGeometry(0.016, 1.45, 5, 1, true);
+      geos._arrowTrail.rotateX(Math.PI * 0.5);
+    }
+    if (!mats._arrowTrail) {
+      mats._arrowTrail = new THREE.MeshBasicMaterial({
+        color: 0xfff0c8,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+    }
+    const trail = new THREE.Mesh(geos._arrowTrail, mats._arrowTrail);
+    trail.position.set(0, 0, -1.12);
+    g.add(trail);
   }
   return g;
 }
@@ -1261,7 +1281,7 @@ function _createTaperedRecurveLimbGeo(scale = 0.64) {
   return geo;
 }
 
-export function createFirstPersonBow(assets) {
+export function createFirstPersonBow(assets, fpArmMesh = null) {
   const { mats } = assets;
   const root = new THREE.Group();
 
@@ -1270,19 +1290,22 @@ export function createFirstPersonBow(assets) {
   const stave = new THREE.Mesh(_createTaperedRecurveLimbGeo(bowScale), mats.fpBowWood);
   root.add(stave);
 
-  // Stitched dark-leather riser wrap + tarnished brass trim collars
+  // Stitched dark-leather riser wrap + tarnished brass trim collars + inlaid horn arrow-shelf!
   const riserZ = -0.235 * bowScale;
-  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.0135, 0.0145, 0.105, 12), mats.leatherDark);
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.0138, 0.0148, 0.11, 12), mats.leatherDark);
   grip.position.set(0, 0, riserZ);
   root.add(grip);
-  for (const cy of [-0.055, 0.055]) {
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.014, 0.0032, 7, 14), mats.gold);
+  for (const cy of [-0.056, 0.056]) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0145, 0.0032, 7, 14), mats.gold);
     ring.rotation.x = Math.PI * 0.5;
     ring.position.set(0, cy, riserZ);
     root.add(ring);
   }
+  const arrowShelf = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.004, 0.022), mats.horn);
+  arrowShelf.position.set(0.014, 0.042, riserZ);
+  root.add(arrowShelf);
 
-  // Sleek tapered bone/horn recurve siyah end-caps (flush with slim tips, zero pencil cone!)
+  // Sleek tapered bone/horn recurve siyah end-caps
   const tipTop = new THREE.Vector3(0, 0.58 * bowScale, -0.055 * bowScale);
   const tipBot = new THREE.Vector3(0, -0.58 * bowScale, -0.055 * bowScale);
   const nockGeo = new THREE.SphereGeometry(0.0062, 8, 6);
@@ -1294,17 +1317,25 @@ export function createFirstPersonBow(assets) {
   nockBot.position.copy(tipBot);
   root.add(nockTop, nockBot);
 
-  // 2. Natural Twisted Linen Bowstring Halves
-  const strMat = new THREE.MeshLambertMaterial({ color: 0xd8ccb4 });
+  // 2. REAL 865-Triangle Photographic Brushed-Steel Knight Gauntlet & Vambrace Gripping Riser!
+  if (fpArmMesh) {
+    // Rotate +Y by PI so fingertips face -Z (forward), forearm extends +Z (back to left shoulder), thumb stays +Y!
+    fpArmMesh.scale.setScalar(0.62);
+    fpArmMesh.position.set(-0.008, -0.014, riserZ + 0.014);
+    fpArmMesh.rotation.set(0.08, Math.PI + 0.14, 0.12);
+    root.add(fpArmMesh);
+  }
+
+  // 3. Natural Twisted Linen Bowstring Halves (with live release vibration!)
+  const strMat = new THREE.MeshLambertMaterial({ color: 0xded2ba });
   const strGeo = new THREE.CylinderGeometry(0.0018, 0.0018, 1, 6);
   const upperStr = new THREE.Mesh(strGeo, strMat);
   const lowerStr = new THREE.Mesh(strGeo, strMat);
   root.add(upperStr, lowerStr);
 
-  // 3. Reticle-Aligned 3-Vane Feathered Broadhead Arrow
-  const nockedArrow = createArrowMesh(assets, { isPlayer: true, fromDefender: true });
-  nockedArrow.scale.setScalar(0.62);
-  nockedArrow.rotation.set(0.025, Math.PI - 0.34, 0); // points straight toward center reticle!
+  // 4. Reticle-Aligned 3-Vane Feathered Broadhead Arrow (flush on horn arrow-shelf!)
+  const nockedArrow = createArrowMesh(assets, { isPlayer: true, fromDefender: true, showTrail: false });
+  nockedArrow.scale.setScalar(0.60);
   root.add(nockedArrow);
 
   const upY = new THREE.Vector3(0, 1, 0);
@@ -1321,37 +1352,72 @@ export function createFirstPersonBow(assets) {
     if (len > 1e-4) mesh.quaternion.setFromUnitVectors(upY, dir.divideScalar(len));
   }
 
-  function updateDraw(charge, recoil, time) {
+  /**
+   * Update authentic Mount & Blade First-Person Warbow animation!
+   */
+  function updateDraw(charge, recoil, nockT, fatigue, walkBob, time) {
     const c = Math.max(0, Math.min(1, charge));
-    const swayX = Math.sin(time * 1.85) * 0.005;
-    const swayY = Math.cos(time * 2.2) * 0.004;
+    const nT = Math.max(0, Math.min(1, nockT));
+    const fat = Math.max(0, Math.min(1, fatigue));
+    const nockDip = Math.sin(nT * Math.PI) * (nT < 0.99 ? 1 : 0);
 
+    // Organic breathing sway + WASD rampart footstep bob + Warband over-draw muscle shake!
+    const breathX = Math.sin(time * 1.75) * 0.004 * (1 - c * 0.35);
+    const breathY = Math.cos(time * 2.15) * 0.0035 * (1 - c * 0.35);
+    const walkX = Math.sin(time * 7.5) * 0.011 * walkBob;
+    const walkY = Math.abs(Math.cos(time * 7.5)) * 0.010 * walkBob;
+    const tremorX = fat * (Math.sin(time * 31) * 0.0048 + Math.cos(time * 47) * 0.0030);
+    const tremorY = fat * (Math.cos(time * 27) * 0.0052 + Math.sin(time * 41) * 0.0028);
+
+    // Raise bow smoothly from relaxed idle carry -> crisp Warband cheek-sightline (gentle 11-deg cant!)
     root.position.set(
-      -0.25 + c * 0.095 + swayX,
-      -0.15 + c * 0.06 + swayY - recoil * 0.028,
-      -0.52 + c * 0.04 + recoil * 0.05
+      -0.23 + c * 0.095 - nockDip * 0.055 + breathX + walkX + tremorX,
+      -0.165 + c * 0.072 - nockDip * 0.085 - recoil * 0.026 + breathY - walkY + tremorY,
+      -0.49 + c * 0.035 + recoil * 0.048
     );
     root.rotation.set(
-      0.04 + recoil * 0.12,
-      0.42 - c * 0.14,
-      -0.24 + c * 0.10
+      0.03 + recoil * 0.13 - nockDip * 0.24 + tremorY * 2.2,
+      0.24 - c * 0.14 + nockDip * 0.14 + tremorX * 2.2,
+      -0.26 + c * 0.09 + nockDip * 0.22
     );
 
-    stave.scale.set(1, 1 - c * 0.04, 1 + c * 0.16);
-    curTop.set(0, tipTop.y * (1 - c * 0.04), tipTop.z + c * 0.028);
-    curBot.set(0, tipBot.y * (1 - c * 0.04), tipBot.z + c * 0.028);
+    // Composite yew limb flex + horn siyah tip bend
+    stave.scale.set(1, 1 - c * 0.048, 1 + c * 0.19);
+    curTop.set(0, tipTop.y * (1 - c * 0.048), tipTop.z + c * 0.034);
+    curBot.set(0, tipBot.y * (1 - c * 0.048), tipBot.z + c * 0.034);
     nockTop.position.copy(curTop);
     nockBot.position.copy(curBot);
 
-    const pullZ = -0.03 + c * 0.21;
-    pullPt.set(0, 0, pullZ);
+    // Bowstring draw + damped high-frequency twang vibration right after loose!
+    const twang = recoil > 0.02 ? Math.sin(recoil * 46) * recoil * recoil * 0.014 : 0;
+    const pullZ = -0.035 + c * 0.235 + twang;
+    pullPt.set(twang * 0.5, 0.022, pullZ);
     _placeSegment(upperStr, curTop, pullPt);
     _placeSegment(lowerStr, curBot, pullPt);
 
-    nockedArrow.visible = recoil < 0.35;
-    nockedArrow.position.set(0.036 - c * 0.015, 0.008, pullZ - 0.25);
+    // Unobstructed Warband arrow sighting + smooth quiver-to-shelf reload sweep!
+    const isReloading = nT < 0.99;
+    if (isReloading) {
+      const slide = Math.min(1, Math.max(0, (nT - 0.18) / 0.82));
+      const ease = slide * slide * (3 - 2 * slide);
+      nockedArrow.visible = nT > 0.22;
+      nockedArrow.position.set(
+        0.020 + (1 - ease) * 0.19,
+        0.048 - (1 - ease) * 0.14,
+        (pullZ - 0.245) + (1 - ease) * 0.18
+      );
+      nockedArrow.rotation.set(
+        (1 - ease) * 0.28,
+        Math.PI - (0.14 - c * 0.08) + (1 - ease) * 0.35,
+        0
+      );
+    } else {
+      nockedArrow.visible = true;
+      nockedArrow.position.set(0.021, 0.048, pullZ - 0.245);
+      nockedArrow.rotation.set(0.018, Math.PI - (0.14 - c * 0.08), 0);
+    }
   }
 
-  updateDraw(0, 0, 0);
+  updateDraw(0, 0, 1, 0, 0, 0);
   return { root, nockedArrow, updateDraw };
 }
