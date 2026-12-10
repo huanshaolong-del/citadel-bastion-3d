@@ -267,6 +267,9 @@ export class Siege3DGame {
       atkCd: rand(0.1, 1.1),
       swingAnim: 0,
       releaseRecoil: 0,
+      aimPitch: isRanged ? -0.22 : 0,
+      desiredYaw: zone === 'west_tower' ? 0.95 : zone === 'east_tower' ? -0.95 : 0,
+      target: null,
       downTimer: 0,
       stride: rand(0, 6.28),
     });
@@ -961,23 +964,54 @@ export class Siege3DGame {
       d.atkCd -= dt;
 
       if (d.isRanged) {
-        // Authentic Bow Draw -> Hold -> Loose cycle with visible 3D nocked arrow!
-        const drawWindow = d.kind === 'crossbow' ? 0.85 : 0.68;
-        const drawProgress = clamp(1 - d.atkCd / drawWindow, 0, 1);
-        const isNearby = Math.abs(d.x - this.camera.position.x) + Math.abs(d.z - this.camera.position.z) < 46;
-        d.rig.updateRig(dt, { mode: 'idle', drawProgress, releaseRecoil: d.releaseRecoil, isNearby });
+        // Pick & smoothly track live target throughout bow draw / crossbow aim!
+        if (!d.target || d.target.dead) {
+          d.target = this._pickEnemyTarget(d);
+        }
+        if (d.target && !d.target.dead) {
+          const dx = d.target.x - d.x;
+          const dz = d.target.z - d.z;
+          const horiz = Math.max(0.5, Math.hypot(dx, dz));
+          d.desiredYaw = Math.atan2(dx, dz);
+          const targetPitch = clamp(Math.atan2((d.target.y + 1.35) - (d.y + 1.50), horiz), -0.52, 0.25);
+          d.aimPitch += (targetPitch - d.aimPitch) * Math.min(1, dt * 8.0);
+        }
+        // Shortest-angle smooth yaw damping (zero robotic 1-frame snap!)
+        let yawDiff = d.desiredYaw - d.rig.root.rotation.y;
+        while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+        while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+        d.rig.root.rotation.y += yawDiff * Math.min(1, dt * 8.5);
+
+        const drawWindow = d.kind === 'crossbow' ? 0.92 : 0.76;
+        const drawProgress = d.target ? clamp(1 - d.atkCd / drawWindow, 0, 1) : 0;
+        const isNearby = Math.abs(d.x - this.camera.position.x) + Math.abs(d.z - this.camera.position.z) < 48;
+        d.rig.updateRig(dt, {
+          mode: 'idle',
+          drawProgress,
+          releaseRecoil: d.releaseRecoil,
+          aimPitch: d.aimPitch,
+          isNearby,
+        });
+
         if (d.atkCd <= 0) {
-          const target = this._pickEnemyTarget(d);
+          const target = (d.target && !d.target.dead) ? d.target : this._pickEnemyTarget(d);
           if (target) {
-            d.rig.root.rotation.y = Math.atan2(target.x - d.x, target.z - d.z);
             this._fireDefenderArrow(d, target, 1.0);
             d.releaseRecoil = 1.0;
-            d.atkCd = d.cooldown * rand(0.82, 1.18);
-          } else d.atkCd = 0.25;
+            d.atkCd = d.cooldown * rand(0.84, 1.16);
+            d.target = this._pickEnemyTarget(d);
+          } else {
+            d.atkCd = 0.25;
+          }
         }
       } else {
         // Melee Nord Shieldbearers / Gilded Royal Guards / Hero Rolf holding the ladder lips!
-        const isNearby = Math.abs(d.x - this.camera.position.x) + Math.abs(d.z - this.camera.position.z) < 46;
+        let yawDiff = d.desiredYaw - d.rig.root.rotation.y;
+        while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+        while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+        d.rig.root.rotation.y += yawDiff * Math.min(1, dt * 10.0);
+
+        const isNearby = Math.abs(d.x - this.camera.position.x) + Math.abs(d.z - this.camera.position.z) < 48;
         d.rig.updateRig(dt, { mode: 'idle', swingAnim: d.swingAnim, shieldUp: d.kind === 'shield', isNearby });
 
         if (d.atkCd <= 0) {
@@ -993,7 +1027,7 @@ export class Siege3DGame {
             hits.sort((a, b) => a.dist - b.dist);
             const maxCleaves = d.isHero ? 3 : d.kind === 'halberd' ? 2 : 1;
             const primary = hits[0].e;
-            d.rig.root.rotation.y = Math.atan2(primary.x - d.x, primary.z - d.z);
+            d.desiredYaw = Math.atan2(primary.x - d.x, primary.z - d.z);
             d.swingAnim = 1.0;
             d.atkCd = d.cooldown * rand(0.85, 1.15);
 

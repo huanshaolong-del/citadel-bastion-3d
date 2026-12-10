@@ -333,13 +333,13 @@ export function createAssets() {
       color: 0x3a2619,
     }),
 
-    // High-Res Battle-Scarred 3D Shields (768px RGBA + 768px tangent-space normal maps!)
+    // High-Res Battle-Scarred 3D Shields (768px RGBA + 768px tangent-space normal maps — matte painted oak, gleaming iron boss/rim!)
     shieldBlueFace: new THREE.MeshPhongMaterial({
       map: shieldBlueTex,
       normalMap: shieldBlueNorm,
       normalScale: new THREE.Vector2(1.4, 1.4),
-      specular: 0x7a8592,
-      shininess: 34,
+      specular: 0x34383d,
+      shininess: 16,
       alphaTest: 0.35,
       side: THREE.DoubleSide,
     }),
@@ -347,8 +347,8 @@ export function createAssets() {
       map: shieldEnemyTex,
       normalMap: shieldEnemyNorm,
       normalScale: new THREE.Vector2(1.4, 1.4),
-      specular: 0x7d7a76,
-      shininess: 34,
+      specular: 0x383634,
+      shininess: 16,
       alphaTest: 0.35,
       side: THREE.DoubleSide,
     }),
@@ -1022,6 +1022,185 @@ export function createArrowMesh(assets, { isPlayer = false, fromDefender = true 
     g.add(vane);
   }
   return g;
+}
+
+// ==================== ANIMATED 3D TROOP WARBOW & SIEGE CROSSBOW RIGS (IK-LOCKED!) ====================
+
+let _troopBowCache = null;
+function _getTroopBowCache() {
+  if (_troopBowCache) return _troopBowCache;
+  // Anatomically accurate forward-bellying S-curve composite recurve warbow centered at grip (0,0,0)!
+  const bowCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, -0.56, -0.18), // bottom siyah tip
+    new THREE.Vector3(0, -0.44, -0.22), // bottom recurve bend
+    new THREE.Vector3(0, -0.22, -0.05), // lower working limb
+    new THREE.Vector3(0,  0.00,  0.00), // leather riser grip (palm center!)
+    new THREE.Vector3(0,  0.22, -0.05), // upper working limb
+    new THREE.Vector3(0,  0.44, -0.22), // upper recurve bend
+    new THREE.Vector3(0,  0.56, -0.18), // top siyah tip
+  ]);
+  const prodCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.40, 0.045, 0.34),
+    new THREE.Vector3(-0.22, 0.045, 0.45),
+    new THREE.Vector3( 0.00, 0.045, 0.49),
+    new THREE.Vector3( 0.22, 0.045, 0.45),
+    new THREE.Vector3( 0.40, 0.045, 0.34),
+  ]);
+  _troopBowCache = {
+    bowLimb: new THREE.TubeGeometry(bowCurve, 22, 0.014, 7, false),
+    bowGrip: new THREE.CylinderGeometry(0.017, 0.018, 0.14, 8),
+    bowTip: new THREE.SphereGeometry(0.012, 6, 5),
+    strSeg: new THREE.CylinderGeometry(0.0028, 0.0028, 1, 5),
+    strMat: new THREE.MeshLambertMaterial({ color: 0xd9cdb6 }),
+    xbowStock: new THREE.BoxGeometry(0.048, 0.068, 0.78),
+    xbowButt: new THREE.BoxGeometry(0.046, 0.105, 0.18),
+    xbowProd: new THREE.TubeGeometry(prodCurve, 14, 0.015, 6, false),
+    xbowStirrup: new THREE.TorusGeometry(0.055, 0.008, 5, 10),
+    xbowBolt: new THREE.CylinderGeometry(0.007, 0.007, 0.48, 5),
+    xbowBoltTip: new THREE.ConeGeometry(0.016, 0.055, 4),
+  };
+  _troopBowCache.xbowBolt.rotateX(Math.PI * 0.5);
+  _troopBowCache.xbowBoltTip.rotateX(Math.PI * 0.5);
+  return _troopBowCache;
+}
+
+export function createTroopBowRig(assets, { isHero = false } = {}) {
+  const { mats } = assets;
+  const c = _getTroopBowCache();
+  const root = new THREE.Group();
+
+  const stave = new THREE.Mesh(c.bowLimb, mats.fpBowWood || mats.woodBow);
+  root.add(stave);
+
+  const grip = new THREE.Mesh(c.bowGrip, mats.leatherDark);
+  root.add(grip);
+
+  const topTip = new THREE.Mesh(c.bowTip, mats.horn);
+  topTip.position.set(0, 0.56, -0.18);
+  const botTip = new THREE.Mesh(c.bowTip, mats.horn);
+  botTip.position.set(0, -0.56, -0.18);
+  root.add(topTip, botTip);
+
+  // Dynamic 2-segment V-flexing linen bowstring!
+  const upperStr = new THREE.Mesh(c.strSeg, c.strMat);
+  const lowerStr = new THREE.Mesh(c.strSeg, c.strMat);
+  root.add(upperStr, lowerStr);
+
+  // Real 3D feathered arrow resting FLUSH on bow riser shelf, nock locked to string apex!
+  const nockedArrow = createArrowMesh(assets, { isPlayer: isHero, fromDefender: true });
+  nockedArrow.visible = false;
+  root.add(nockedArrow);
+
+  // Exact IK target anchor on bowstring nock for archer's right draw hand!
+  const nockAnchor = new THREE.Object3D();
+  nockAnchor.position.set(0, 0.01, -0.18);
+  root.add(nockAnchor);
+
+  const upY = new THREE.Vector3(0, 1, 0);
+  const vTop = new THREE.Vector3();
+  const vBot = new THREE.Vector3();
+  const vPull = new THREE.Vector3();
+  const vDir = new THREE.Vector3();
+
+  function placeSeg(mesh, a, b) {
+    mesh.position.addVectors(a, b).multiplyScalar(0.5);
+    vDir.subVectors(b, a);
+    const len = vDir.length();
+    mesh.scale.set(1, len, 1);
+    if (len > 1e-4) mesh.quaternion.setFromUnitVectors(upY, vDir.divideScalar(len));
+  }
+
+  function updateBow(draw01, showArrow, maxPull = 0.36) {
+    const d = Math.max(0, Math.min(1, draw01));
+    // Subtly flex composite limbs backward under draw tension
+    stave.scale.set(1, 1 - d * 0.045, 1 + d * 0.16);
+    const tipY = 0.56 * (1 - d * 0.045);
+    const tipZ = -0.18 - d * 0.032;
+    topTip.position.set(0, tipY, tipZ);
+    botTip.position.set(0, -tipY, tipZ);
+
+    const pullZ = -0.18 - d * maxPull;
+    vTop.set(0, tipY, tipZ);
+    vBot.set(0, -tipY, tipZ);
+    vPull.set(0, 0.01, pullZ);
+    placeSeg(upperStr, vTop, vPull);
+    placeSeg(lowerStr, vBot, vPull);
+
+    nockAnchor.position.set(0, 0.01, pullZ);
+    nockedArrow.visible = showArrow;
+    // Arrow length ~0.86m (fletch at -0.38, broadhead tip at +0.44): nock sits right at pullZ!
+    nockedArrow.position.set(-0.024, 0.018, pullZ + 0.40);
+  }
+
+  updateBow(0, false);
+  return { root, nockAnchor, updateBow };
+}
+
+export function createTroopCrossbowRig(assets) {
+  const { mats } = assets;
+  const c = _getTroopBowCache();
+  const root = new THREE.Group();
+
+  // Heavy dark-oak tiller stock centered at trigger grip (0,0,0), buttstock back to -0.24 (right shoulder!)
+  const stock = new THREE.Mesh(c.xbowStock, mats.woodBow);
+  stock.position.set(0, 0.025, 0.14);
+  root.add(stock);
+
+  const butt = new THREE.Mesh(c.xbowButt, mats.woodDark);
+  butt.position.set(0, 0.01, -0.22);
+  root.add(butt);
+
+  const prod = new THREE.Mesh(c.xbowProd, mats.steelBright);
+  root.add(prod);
+
+  const stirrup = new THREE.Mesh(c.xbowStirrup, mats.iron);
+  stirrup.position.set(0, 0.025, 0.56);
+  stirrup.rotation.x = Math.PI * 0.5;
+  root.add(stirrup);
+
+  const leftStr = new THREE.Mesh(c.strSeg, c.strMat);
+  const rightStr = new THREE.Mesh(c.strSeg, c.strMat);
+  root.add(leftStr, rightStr);
+
+  // Loaded steel siege quarrel bolt resting cleanly in the top tiller groove
+  const boltGrp = new THREE.Group();
+  const bShaft = new THREE.Mesh(c.xbowBolt, mats.woodDark);
+  bShaft.position.set(0, 0.068, 0.30);
+  const bTip = new THREE.Mesh(c.xbowBoltTip, mats.steelBright);
+  bTip.position.set(0, 0.068, 0.56);
+  boltGrp.add(bShaft, bTip);
+  root.add(boltGrp);
+
+  // Exact IK target under forward oak stock for crossbowman's supporting left hand!
+  const foreGripAnchor = new THREE.Object3D();
+  foreGripAnchor.position.set(0, -0.025, 0.28);
+  root.add(foreGripAnchor);
+
+  const upY = new THREE.Vector3(0, 1, 0);
+  const vL = new THREE.Vector3(-0.40, 0.045, 0.34);
+  const vR = new THREE.Vector3(0.40, 0.045, 0.34);
+  const vNut = new THREE.Vector3();
+  const vDir = new THREE.Vector3();
+
+  function placeSeg(mesh, a, b) {
+    mesh.position.addVectors(a, b).multiplyScalar(0.5);
+    vDir.subVectors(b, a);
+    const len = vDir.length();
+    mesh.scale.set(1, len, 1);
+    if (len > 1e-4) mesh.quaternion.setFromUnitVectors(upY, vDir.divideScalar(len));
+  }
+
+  function updateCrossbow(cock01, showBolt) {
+    const k = Math.max(0, Math.min(1, cock01));
+    const nutZ = 0.34 - k * 0.28;
+    vNut.set(0, 0.056, nutZ);
+    placeSeg(leftStr, vL, vNut);
+    placeSeg(rightStr, vR, vNut);
+    boltGrp.visible = showBolt;
+  }
+
+  updateCrossbow(1, true);
+  return { root, foreGripAnchor, updateCrossbow };
 }
 
 // ==================== HERO FIRST-PERSON TAPERED RECURVE WARBOW + ARMORED BRACER ====================

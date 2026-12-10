@@ -1,8 +1,13 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { createShieldMesh, createWarbandHelmet, createArrowMesh } from './models.js';
-import { createCombatAnimator } from './combatAnims.js';
+import {
+  createShieldMesh,
+  createWarbandHelmet,
+  createTroopBowRig,
+  createTroopCrossbowRig,
+} from './models.js';
+import { createCombatAnimator, getWorldQuatRelativeTo } from './combatAnims.js';
 
 const MODEL_FILES = {
   viking: './models/viking.glb',
@@ -49,20 +54,34 @@ function _collectBones(root) {
   return map;
 }
 
-function _getWorldQuatRelativeTo(obj, ancestor) {
-  const chain = [];
-  let cur = obj;
-  while (cur && cur !== ancestor) {
-    chain.push(cur);
-    cur = cur.parent;
-  }
-  const q = new THREE.Quaternion();
-  for (let i = chain.length - 1; i >= 0; i--) q.multiply(chain[i].quaternion);
-  return q;
+/**
+ * Compute universal anatomical hand-grip socket quaternion for ANY of the 8 Mixamo/Grab3D skeletons!
+ * Guarantees:
+ *   +Z = wrist -> knuckles (forearm extension axis -> natural neutral wrist!)
+ *   +Y = thumb side (upward weapon blade / vertical bow limbs when arm points forward!)
+ *   +X = character left (right-handed orthonormal basis!)
+ * Neutralizes the 180-deg local bone-roll flip between viking/knight and the other 6 models automatically.
+ */
+function _computeAnatomicalHandSocketQ(foreArmBone, handBone, sceneRoot) {
+  const pF = new THREE.Vector3();
+  const pH = new THREE.Vector3();
+  foreArmBone.getWorldPosition(pF);
+  handBone.getWorldPosition(pH);
+
+  const basisZ = pH.sub(pF).normalize(); // wrist -> palm -> fingertips
+  // Thumb points toward character +Z in A-pose; orthogonalize against basisZ
+  const basisY = new THREE.Vector3(0, 0, 1).addScaledVector(basisZ, -basisZ.z).normalize();
+  const basisX = new THREE.Vector3().crossVectors(basisY, basisZ).normalize();
+  basisY.crossVectors(basisZ, basisX).normalize();
+
+  const mAnat = new THREE.Matrix4().makeBasis(basisX, basisY, basisZ);
+  const qAnat = new THREE.Quaternion().setFromRotationMatrix(mAnat);
+  const qHandBind = getWorldQuatRelativeTo(handBone, sceneRoot);
+  return qHandBind.clone().invert().multiply(qAnat);
 }
 
 function _clenchFists(bones) {
-  // Curl Mixamo finger bones cleanly inward (-X) around weapon hilts & shield straps!
+  // Curl Mixamo finger bones cleanly inward (-X) around weapon hilts & bow risers!
   const fingers = ['Index', 'Middle', 'Ring', 'Pinky'];
   for (const side of ['Right', 'Left']) {
     const sgn = side === 'Right' ? 1 : -1;
@@ -70,7 +89,7 @@ function _clenchFists(bones) {
       for (const seg of ['1', '2', '3']) {
         const b = bones[`${side}Hand${f}${seg}`];
         if (b) {
-          b.rotation.x -= seg === '1' ? 0.92 : 1.15;
+          b.rotation.x -= seg === '1' ? 0.96 : 1.18;
         }
       }
     }
@@ -123,10 +142,19 @@ export async function loadCharacterLibrary(onProgress) {
 
       const bindBones = _collectBones(gltf.scene);
       const invBindQ = {};
-      for (const bName of ['RightHand', 'LeftForeArm', 'LeftHand', 'Head', 'Spine02']) {
+      for (const bName of ['LeftForeArm', 'Head', 'Spine02']) {
         if (bindBones[bName]) {
-          invBindQ[bName] = _getWorldQuatRelativeTo(bindBones[bName], gltf.scene).invert();
+          invBindQ[bName] = getWorldQuatRelativeTo(bindBones[bName], gltf.scene).invert();
         }
+      }
+
+      // Compute exact anatomical palm-grip socket orientations for BOTH hands!
+      const gripSockQ = {};
+      if (bindBones.RightForeArm && bindBones.RightHand) {
+        gripSockQ.RightHand = _computeAnatomicalHandSocketQ(bindBones.RightForeArm, bindBones.RightHand, gltf.scene);
+      }
+      if (bindBones.LeftForeArm && bindBones.LeftHand) {
+        gripSockQ.LeftHand = _computeAnatomicalHandSocketQ(bindBones.LeftForeArm, bindBones.LeftHand, gltf.scene);
       }
 
       // Load pixel-accurate SpecularMap baked from raw 2048px metallicRoughness (flipY = false for glTF UVs!)
@@ -143,6 +171,7 @@ export async function loadCharacterLibrary(onProgress) {
         normScale,
         yOffset,
         invBindQ,
+        gripSockQ,
         matCache: {},
       };
       loaded++;
@@ -159,7 +188,6 @@ function _getFactionMaterial(tmpl, tintKey, skyReflectTex) {
   const src = tmpl.baseMat;
   const albedo = (cfg.useRedKnightMap && tmpl.redKnightMap) ? tmpl.redKnightMap : (src?.map || null);
 
-  // Authentic Warband shading: 1024px UV-clean diffuse + 512px normalMap + pixel-accurate SpecularMap!
   const mat = new THREE.MeshPhongMaterial({
     map: albedo,
     normalMap: src?.normalMap || null,
@@ -175,65 +203,68 @@ function _getFactionMaterial(tmpl, tintKey, skyReflectTex) {
   return mat;
 }
 
-function _createBoneSocket(bone, invBindQ) {
+function _createBoneSocket(bone, quat, palmOffsetCm = 0) {
   const socket = new THREE.Group();
+  if (palmOffsetCm !== 0) socket.position.set(0, palmOffsetCm, 0); // offset along bone +Y into exact palm center!
   socket.scale.setScalar(100);
-  if (invBindQ) socket.quaternion.copy(invBindQ);
+  if (quat) socket.quaternion.copy(quat);
   bone.add(socket);
   return socket;
 }
 
-function _buildWeaponMesh(assets, kind) {
+/**
+ * Build melee weapons centered at exact PALM GRIP (0,0,0) with handle along +-Y
+ * and SHARP CUTTING EDGE facing DEAD-FORWARD (+Z) in anatomical hand-grip space!
+ */
+function _buildMeleeWeapon(assets, kind) {
   const { mats, geos } = assets;
   const g = new THREE.Group();
+  let upperGrip = null;
 
   if (kind === 'halberd') {
+    // 2.2m Oak Pole centered at lower rear grip (0,0,0); sharp crescent blade faces +Z forward!
     const pole = new THREE.Mesh(geos.halberdPole, mats.woodDark);
-    pole.position.set(0, 0.42, 0.04);
+    pole.position.set(0, 0.62, 0);
     g.add(pole);
     const head = new THREE.Mesh(geos.halberdHead, mats.steelBright);
-    head.position.set(0, 1.40, 0.04);
+    head.rotation.y = -Math.PI * 0.5; // rotates crescent blade from +X -> +Z DEAD-FORWARD!
+    head.position.set(0, 1.56, 0);
     g.add(head);
     const spike = new THREE.Mesh(geos.halberdSpike, mats.steelBright);
-    spike.position.set(0, 1.74, 0.04);
+    spike.position.set(0, 1.88, 0);
     g.add(spike);
-    g.rotation.x = 0.62;
+    // Exact 3D anchor on upper oak shaft where LeftHand palm locks via 2-Bone IK!
+    upperGrip = new THREE.Object3D();
+    upperGrip.position.set(0, 0.46, 0);
+    g.add(upperGrip);
   } else if (kind === 'axe') {
-    const haft = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.022, 1.04, 7), mats.woodDark);
-    haft.position.set(0, 0.34, 0);
+    // Bearded Nordic / Dane Battle-Axe: palm centered at lower oak haft, crescent edge facing +Z!
+    const haft = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.021, 1.02, 7), mats.woodDark);
+    haft.position.set(0, 0.36, 0);
     g.add(haft);
     const blade = new THREE.Mesh(geos.axeBlade, mats.steelBright);
-    blade.position.set(0.01, 0.77, 0);
+    blade.rotation.y = -Math.PI * 0.5; // crescent cutting edge faces +Z DEAD-FORWARD!
+    blade.position.set(0, 0.78, 0.01);
     g.add(blade);
-    g.rotation.x = 0.88;
-  } else if (kind === 'crossbow') {
-    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.072, 0.76), mats.woodBow);
-    stock.position.set(0, 0.02, 0.24);
-    g.add(stock);
-    const prod = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.018, 0.76, 7), mats.steelBright);
-    prod.rotation.z = Math.PI * 0.5;
-    prod.position.set(0, 0.045, 0.55);
-    g.add(prod);
-  } else if (kind === 'bow') {
-    const bow = new THREE.Mesh(geos.bowCurve, mats.woodBow);
-    bow.position.set(0, 0.04, 0.26);
-    g.add(bow);
-    const str = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 1.06, 4), mats.horn);
-    str.position.set(0, 0.04, 0.21);
-    g.add(str);
   } else {
-    const blade = new THREE.Mesh(geos.swordBlade, mats.steelBright);
-    blade.position.set(0, 0.05, 0);
-    g.add(blade);
-    const guard = new THREE.Mesh(geos.swordGuard, mats.iron);
-    guard.position.set(0, 0.04, 0);
-    g.add(guard);
-    const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.018, 0.19, 6), mats.leatherDark);
-    hilt.position.set(0, -0.06, 0);
+    // European Medieval Arming Sword: palm wraps leather grip (0,0,0), sharp diamond edges along +-Z!
+    const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.017, 0.18, 6), mats.leatherDark);
+    hilt.position.set(0, 0, 0);
     g.add(hilt);
-    g.rotation.x = 1.02;
+    const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.028, 7, 6), mats.iron);
+    pommel.position.set(0, -0.105, 0);
+    g.add(pommel);
+    const guard = new THREE.Mesh(geos.swordGuard, mats.iron);
+    guard.rotation.y = Math.PI * 0.5; // crossguard quillons align with cutting plane +-Z!
+    guard.position.set(0, 0.095, 0);
+    g.add(guard);
+    const blade = new THREE.Mesh(geos.swordBlade, mats.steelBright);
+    blade.rotation.y = Math.PI * 0.5; // razor diamond edges face +-Z forward/back!
+    blade.position.set(0, 0.10, 0);
+    g.add(blade);
   }
-  return g;
+
+  return { group: g, upperGrip };
 }
 
 let _unitSerial = 0;
@@ -246,28 +277,24 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
 
   if (side === 'def') {
     if (isHero && role !== 'ranged') {
-      // Hero Companion Rolf: Royal Blue Plate Knight + open forged-steel Nord Spangenhelm!
       modelKey = 'knight'; tintKey = 'def_hero';
       helmStyle = 'nord_spangen';
     } else if (isHero && role === 'ranged') {
-      // Hero Companion Ymira: Gilded Gothic Steel Female Knight Archer (bareheaded so copper hair & face shine!)
       modelKey = 'female_knight'; tintKey = 'def_hero_female';
     } else if (role === 'ranged') {
       modelKey = 'archer'; tintKey = 'def_archer';
-      if (kind === 'crossbow') helmStyle = 'kettle'; // Classic Warband Rhodok Sharpshooter Kettle Hat!
+      if (kind === 'crossbow') helmStyle = 'kettle';
     } else if (role === 'halberd') {
-      // 3-Way Elite Defender Variety: Gilded Female Royal Guard + Royal Plate Sergeant + Heavy Nord Halberdier!
       const v = uid % 3;
       if (v === 0) { modelKey = 'female_knight'; tintKey = 'def_female'; }
       else if (v === 1) { modelKey = 'knight'; tintKey = 'def_knight'; helmStyle = 'great_helm'; }
       else { modelKey = 'viking'; tintKey = 'def_nord'; helmStyle = 'nord_spangen'; }
     } else {
       modelKey = 'viking'; tintKey = 'def_nord';
-      if (uid % 3 !== 0) helmStyle = 'nord_spangen'; // 67% Spangenhelm + 33% fierce bearded Nord Huscarls!
+      if (uid % 3 !== 0) helmStyle = 'nord_spangen';
     }
   } else {
     if (isBoss) {
-      // Enemy Siege Warlord Boss: Crowned Burgundy-Velvet & Ermine Fur Noble King (keeps his real 3D crown!)
       modelKey = 'king'; tintKey = 'atk_boss';
     } else if (type === 'knight') {
       modelKey = 'knight'; tintKey = 'atk_knight'; helmStyle = 'great_helm';
@@ -275,7 +302,6 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
       modelKey = 'barbarian'; tintKey = 'atk_berserk';
       if (uid % 4 === 0) helmStyle = 'nord_spangen';
     } else if (type === 'levy') {
-      // Imperial Peasant Levy: Authentic weathered medieval-villager militia (hooded tunic, 45% Iron Kettle Hat!)
       modelKey = 'villager'; tintKey = 'atk_levy';
       if (uid % 5 < 2) helmStyle = 'kettle';
     } else {
@@ -286,7 +312,6 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
 
   const tmpl = charLib[modelKey];
   const root = new THREE.Group();
-  // Organic soldier height & stature variance so every warrior feels like an individual human!
   const statureVar = (isBoss || isHero) ? 1.0 : (0.96 + ((uid * 37) % 10) * 0.009);
   const scale = (isBoss ? 1.14 : isHero ? 1.06 : 1.0) * statureVar;
 
@@ -314,46 +339,42 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
   const bones = _collectBones(model);
   _clenchFists(bones);
 
-  // Capture clean bind-pose BEFORE AnimationMixer runs, powering our 18-bone biomechanical engine!
-  const combatAnim = createCombatAnimator(model, bones, { role, kind, isHero });
+  // Create anatomical PALM-CENTER hand sockets (+7.5cm past wrist along +Y) & body sockets BEFORE bind capture!
+  const rightHandSock = bones.RightHand ? _createBoneSocket(bones.RightHand, tmpl.gripSockQ.RightHand, 7.5) : null;
+  const leftHandSock = bones.LeftHand ? _createBoneSocket(bones.LeftHand, tmpl.gripSockQ.LeftHand, 7.5) : null;
+  const leftForeSock = bones.LeftForeArm ? _createBoneSocket(bones.LeftForeArm, tmpl.invBindQ.LeftForeArm, 0) : null;
+  const headSock = bones.Head ? _createBoneSocket(bones.Head, tmpl.invBindQ.Head, 0) : null;
+  const backSock = bones.Spine02 ? _createBoneSocket(bones.Spine02, tmpl.invBindQ.Spine02, 0) : null;
 
-  const mixer = new THREE.AnimationMixer(model);
-  const runAction = tmpl.clips.run ? mixer.clipAction(tmpl.clips.run) : null;
-  if (runAction) { runAction.play(); runAction.setEffectiveWeight(1); }
-
-  const rightHandSock = bones.RightHand ? _createBoneSocket(bones.RightHand, tmpl.invBindQ.RightHand) : null;
-  const leftForeSock = bones.LeftForeArm ? _createBoneSocket(bones.LeftForeArm, tmpl.invBindQ.LeftForeArm) : null;
-  const leftHandSock = bones.LeftHand ? _createBoneSocket(bones.LeftHand, tmpl.invBindQ.LeftHand) : null;
-  const headSock = bones.Head ? _createBoneSocket(bones.Head, tmpl.invBindQ.Head) : null;
-  const backSock = bones.Spine02 ? _createBoneSocket(bones.Spine02, tmpl.invBindQ.Spine02) : null;
-
-  // Mount authentic forged-steel 3D Warband medieval helmet onto Head bone!
+  // Mount forged-steel 3D Warband medieval helmet onto Head bone!
   if (helmStyle && headSock) {
     headSock.add(createWarbandHelmet(assets, helmStyle));
   }
 
-  // Equip 3D Battle-Scarred War-Shield cleanly IN FRONT of tucked forearm & fingertips (zero clipping at 1.5m!)
+  // Equip authentic Center-Grip War-Shield directly inside LeftHand palm behind the iron umbo boss!
   let shieldMesh = null;
-  if (hasShield && leftForeSock) {
+  if (hasShield && leftHandSock) {
     shieldMesh = createShieldMesh(assets, side === 'def');
-    shieldMesh.position.set(0.08, -0.33, 0.21);
-    shieldMesh.rotation.set(Math.PI * 0.45, 0.72, 0);
-    leftForeSock.add(shieldMesh);
+    shieldMesh.position.set(0, 0, 0.085);
+    shieldMesh.rotation.set(0, 0, 0);
+    leftHandSock.add(shieldMesh);
   }
 
-  let archerArrow = null;
-  if (role === 'ranged' && leftHandSock) {
-    const wep = _buildWeaponMesh(assets, kind === 'crossbow' ? 'crossbow' : 'bow');
-    leftHandSock.add(wep);
+  // Equip IK-Locked Weapons: Animated Troop Warbow, Shouldered Siege Crossbow, 2H Halberd, Sword or Dane-Axe!
+  let bowRig = null;
+  let crossbowRig = null;
+  let halberdUpperGrip = null;
 
-    // Real 3D feathered arrow gripped in the archer's right draw hand while pulling bowstring!
-    if (kind !== 'crossbow' && rightHandSock) {
-      archerArrow = createArrowMesh(assets, { isPlayer: isHero, fromDefender: true });
-      archerArrow.position.set(0.02, 0.04, 0.30);
-      archerArrow.visible = false;
-      rightHandSock.add(archerArrow);
+  if (role === 'ranged') {
+    if (kind === 'crossbow' && rightHandSock) {
+      // Crossbow trigger grip sits inside RIGHT PALM; LeftHand locks underneath forward oak stock via IK!
+      crossbowRig = createTroopCrossbowRig(assets);
+      rightHandSock.add(crossbowRig.root);
+    } else if (leftHandSock) {
+      // Composite Recurve Warbow grip sits inside LEFT PALM; RightHand locks onto flexing bowstring nock via IK!
+      bowRig = createTroopBowRig(assets, { isHero });
+      leftHandSock.add(bowRig.root);
     }
-
     if (backSock) {
       const qv = new THREE.Group();
       const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.052, 0.54, 7), assets.mats.leatherDark);
@@ -371,7 +392,9 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
       : (type === 'berserker' || (type === 'levy' && uid % 2 === 1))
         ? 'axe'
         : 'sword';
-    rightHandSock.add(_buildWeaponMesh(assets, wepKind));
+    const built = _buildMeleeWeapon(assets, wepKind);
+    rightHandSock.add(built.group);
+    halberdUpperGrip = built.upperGrip;
   }
 
   // Sculpted Woven Cloaks on Heroes, Warlords & Heavy Knights + Subtle Fitted Collar Sash on un-hooded Troops
@@ -400,6 +423,21 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
     }
   }
 
+  // Capture clean bind pose & arm lengths BEFORE starting AnimationMixer!
+  const combatAnim = createCombatAnimator(model, bones, {
+    role,
+    kind,
+    isHero,
+    leftHandSock,
+    rightHandSock,
+    bowRig,
+    crossbowRig,
+    halberdUpperGrip,
+  });
+
+  const mixer = new THREE.AnimationMixer(model);
+  const runAction = tmpl.clips.run ? mixer.clipAction(tmpl.clips.run) : null;
+  if (runAction) { runAction.play(); runAction.setEffectiveWeight(1); }
   mixer.update(Math.random() * 1.4);
 
   let animTick = Math.floor(Math.random() * 2);
@@ -410,6 +448,7 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
     swingAnim = 0,
     drawProgress = 0,
     releaseRecoil = 0,
+    aimPitch = 0,
     climbPhase = 0,
     shieldUp = false,
     blocked = false,
@@ -424,20 +463,14 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
 
     simTime += stepDt;
 
-    // Only run Mixamo AnimationMixer during ground sprinting; combat/archery/ladder-climbing use our 18-bone engine!
     if (mode === 'run') {
       if (runAction) { runAction.setEffectiveWeight(1); runAction.setEffectiveTimeScale(1.18); }
       mixer.update(stepDt);
     }
 
     if (cloakMesh) {
-      // Drape royal/knight cloaks cleanly downward with gravity when climbing sloped siege ladders!
       const baseTilt = mode === 'climb' ? -0.34 : mode === 'run' ? 0.28 : 0.14;
       cloakMesh.rotation.x = baseTilt + Math.sin(simTime * 3.4 + combatAnim.phaseSeed) * 0.05;
-    }
-
-    if (archerArrow) {
-      archerArrow.visible = drawProgress > 0.08 && releaseRecoil < 0.25;
     }
 
     combatAnim.updateAlive(stepDt, {
@@ -445,6 +478,7 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
       swingAnim,
       drawProgress,
       releaseRecoil,
+      aimPitch,
       climbPhase,
       shieldUp,
       blocked,
@@ -453,7 +487,8 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
   }
 
   function updateDeath(dt, settled) {
-    if (archerArrow) archerArrow.visible = false;
+    if (bowRig) bowRig.updateBow(0, false);
+    if (crossbowRig) crossbowRig.updateCrossbow(0, false);
     shadowDecal.visible = false;
     return combatAnim.updateDeath(dt, settled);
   }
@@ -464,7 +499,7 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
     scale,
     bones,
     headGroup: headSock || root,
-    leftArm: leftForeSock || root,
+    leftArm: leftHandSock || leftForeSock || root,
     torso: backSock || root,
     shieldMesh,
     shadowDecal,
