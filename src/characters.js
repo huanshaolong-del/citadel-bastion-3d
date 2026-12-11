@@ -100,6 +100,167 @@ function _clenchFists(bones) {
   }
 }
 
+async function _loadStudioAnimBank() {
+  try {
+    const [metaRes, binRes] = await Promise.all([
+      fetch('./models/studio_anims.json'),
+      fetch('./models/studio_anims.bin'),
+    ]);
+    if (!metaRes.ok || !binRes.ok) return null;
+    const manifest = await metaRes.json();
+    const buf = await binRes.arrayBuffer();
+    return { manifest, i16: new Int16Array(buf) };
+  } catch (err) {
+    console.warn('Studio animation bank load failed, falling back to procedural IK:', err);
+    return null;
+  }
+}
+
+/**
+ * Compile native THREE.AnimationClip sets for ANY character skeleton from our universal
+ * character-space delta animation bank (handles 180-deg Mixamo roll differences & A-pose->T-pose automatically!).
+ */
+function _buildRetargetedStudioClips(sceneRoot, bindBones, bank) {
+  if (!bank) return {};
+  const { manifest, i16 } = bank;
+  const boneNames = manifest.bones;
+  const presentBones = boneNames.filter((b) => Boolean(bindBones[b]));
+  if (!bindBones.Hips || presentBones.length < 14) return {};
+
+  sceneRoot.updateMatrixWorld(true);
+
+  const bindWorldQ = {};
+  const bindWorldP = {};
+  const bindS = {};
+  for (const b of presentBones) {
+    const obj = bindBones[b];
+    bindWorldQ[b] = new THREE.Quaternion();
+    bindWorldP[b] = new THREE.Vector3();
+    obj.getWorldQuaternion(bindWorldQ[b]);
+    obj.getWorldPosition(bindWorldP[b]);
+    bindS[b] = new THREE.Quaternion(); // identity default
+  }
+
+  // Exact A-pose -> T-pose swing alignment per limb bone (zero elbow/knee inversion!)
+  for (const [b, child] of Object.entries(manifest.limbChild || {})) {
+    if (!bindWorldP[b] || !bindWorldP[child] || !manifest.srcBindDir?.[b]) continue;
+    const tgtDir = bindWorldP[child].clone().sub(bindWorldP[b]).normalize();
+    const srcDir = new THREE.Vector3(...manifest.srcBindDir[b]).normalize();
+    if (tgtDir.lengthSq() > 1e-4 && srcDir.lengthSq() > 1e-4) {
+      bindS[b] = new THREE.Quaternion().setFromUnitVectors(tgtDir, srcDir);
+    }
+  }
+  if (bindS.LeftForeArm) bindS.LeftHand = bindS.LeftForeArm.clone();
+  if (bindS.RightForeArm) bindS.RightHand = bindS.RightForeArm.clone();
+
+  const hipsObj = bindBones.Hips;
+  const hipsParent = hipsObj.parent;
+  const armWorldQ = new THREE.Quaternion();
+  if (hipsParent) hipsParent.getWorldQuaternion(armWorldQ);
+  const armWorldQInv = armWorldQ.clone().invert();
+  const hipsHeightWorld = Math.max(0.3, bindWorldP.Hips.y);
+  const hipsBindWorldP = bindWorldP.Hips.clone();
+
+  // Pre-compose S(b) * Q_tgt_bind(b) for every bone
+  const alignedBindQ = {};
+  for (const b of presentBones) {
+    alignedBindQ[b] = bindS[b].clone().multiply(bindWorldQ[b]).normalize();
+  }
+
+  const outClips = {};
+  const qScaleInv = 1 / (manifest.quatScale || 32767);
+  const hScaleInv = 1 / (manifest.hipsScale || 4096);
+  const stride = manifest.strideI16;
+
+  const _dQ = new THREE.Quaternion();
+  const _pInv = new THREE.Quaternion();
+  const _localQ = new THREE.Quaternion();
+  const _worldP = new THREE.Vector3();
+  const _localP = new THREE.Vector3();
+
+  for (const meta of manifest.clips) {
+    const fc = meta.frames;
+    const times = new Float32Array(fc);
+    for (let f = 0; f < fc; f++) {
+      times[f] = fc > 1 ? (f / (fc - 1)) * meta.duration : 0;
+    }
+
+    const hipsPosVals = new Float32Array(fc * 3);
+    const rotArrays = {};
+    const prevLocalQ = {};
+    for (const b of presentBones) {
+      rotArrays[b] = new Float32Array(fc * 4);
+      prevLocalQ[b] = null;
+    }
+
+    const frameWorldQ = {};
+    for (let f = 0; f < fc; f++) {
+      const off = meta.i16Offset + f * stride;
+
+      // Exact character-space Hips displacement mapped into Hips.parent local coordinates
+      const dx = i16[off] * hScaleInv * hipsHeightWorld;
+      const dy = i16[off + 1] * hScaleInv * hipsHeightWorld;
+      const dz = i16[off + 2] * hScaleInv * hipsHeightWorld;
+      _worldP.set(hipsBindWorldP.x + dx, hipsBindWorldP.y + dy, hipsBindWorldP.z + dz);
+      if (hipsParent) {
+        _localP.copy(_worldP);
+        hipsParent.worldToLocal(_localP);
+      } else {
+        _localP.copy(_worldP);
+      }
+      hipsPosVals[f * 3] = _localP.x;
+      hipsPosVals[f * 3 + 1] = _localP.y;
+      hipsPosVals[f * 3 + 2] = _localP.z;
+
+      // Evaluate bones top-down in exact topological order
+      for (let bi = 0; bi < boneNames.length; bi++) {
+        const b = boneNames[bi];
+        if (!bindBones[b]) continue;
+        const o = off + 3 + bi * 4;
+        _dQ.set(
+          i16[o] * qScaleInv,
+          i16[o + 1] * qScaleInv,
+          i16[o + 2] * qScaleInv,
+          i16[o + 3] * qScaleInv
+        ).normalize();
+
+        const wQ = _dQ.clone().multiply(alignedBindQ[b]).normalize();
+        frameWorldQ[b] = wQ;
+
+        if (b === 'Hips') {
+          _localQ.copy(armWorldQInv).multiply(wQ).normalize();
+        } else {
+          const pName = bindBones[b].parent?.name;
+          const pQ = frameWorldQ[pName] || armWorldQ;
+          _pInv.copy(pQ).invert();
+          _localQ.copy(_pInv).multiply(wQ).normalize();
+        }
+
+        // Enforce quaternion hemisphere continuity for butter-smooth slerp
+        const prev = prevLocalQ[b];
+        if (prev && prev.dot(_localQ) < 0) {
+          _localQ.set(-_localQ.x, -_localQ.y, -_localQ.z, -_localQ.w);
+        }
+        prevLocalQ[b] = _localQ.clone();
+
+        const arr = rotArrays[b];
+        arr[f * 4] = _localQ.x;
+        arr[f * 4 + 1] = _localQ.y;
+        arr[f * 4 + 2] = _localQ.z;
+        arr[f * 4 + 3] = _localQ.w;
+      }
+    }
+
+    const tracks = [new THREE.VectorKeyframeTrack('Hips.position', times, hipsPosVals)];
+    for (const b of presentBones) {
+      tracks.push(new THREE.QuaternionKeyframeTrack(`${b}.quaternion`, times, rotArrays[b]));
+    }
+    outClips[meta.id] = new THREE.AnimationClip(meta.id, meta.duration, tracks);
+  }
+
+  return outClips;
+}
+
 export async function loadCharacterLibrary(onProgress) {
   const loader = new GLTFLoader();
   const texLoader = new THREE.TextureLoader();
@@ -113,71 +274,86 @@ export async function loadCharacterLibrary(onProgress) {
   redKnightMap.colorSpace = THREE.SRGBColorSpace;
   redKnightMap.anisotropy = 2;
 
-  await Promise.all(
+  // Load universal 53 KB studio skeletal animation bank in parallel with character GLBs!
+  const studioBankPromise = _loadStudioAnimBank();
+
+  const rawLoaded = await Promise.all(
     entries.map(async ([key, url]) => {
       const gltf = await loader.loadAsync(url);
-      gltf.scene.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(gltf.scene);
-      const h = Math.max(0.5, box.max.y - box.min.y);
-      const normScale = 1.78 / h;
-      const yOffset = -box.min.y * normScale;
-
-      let baseMat = null;
-      gltf.scene.traverse((o) => {
-        if (o.isSkinnedMesh) {
-          o.castShadow = false;
-          o.receiveShadow = false;
-          o.geometry.computeBoundingSphere();
-          if (o.geometry.boundingSphere) o.geometry.boundingSphere.radius *= 1.65;
-          if (!baseMat) baseMat = o.material;
-        }
-      });
-
-      const clips = {};
-      for (const clip of gltf.animations || []) {
-        const n = clip.name.toLowerCase();
-        if (n.includes('run')) clips.run = clip;
-        else if (n.includes('walk')) clips.walk = clip;
-      }
-
-      const bindBones = _collectBones(gltf.scene);
-      const invBindQ = {};
-      for (const bName of ['LeftForeArm', 'Head', 'Spine02']) {
-        if (bindBones[bName]) {
-          invBindQ[bName] = getWorldQuatRelativeTo(bindBones[bName], gltf.scene).invert();
-        }
-      }
-
-      // Compute exact anatomical palm-grip socket orientations for BOTH hands!
-      const gripSockQ = {};
-      if (bindBones.RightForeArm && bindBones.RightHand) {
-        gripSockQ.RightHand = _computeAnatomicalHandSocketQ(bindBones.RightForeArm, bindBones.RightHand, gltf.scene);
-      }
-      if (bindBones.LeftForeArm && bindBones.LeftHand) {
-        gripSockQ.LeftHand = _computeAnatomicalHandSocketQ(bindBones.LeftForeArm, bindBones.LeftHand, gltf.scene);
-      }
-
-      // Load pixel-accurate SpecularMap baked from raw 2048px metallicRoughness (flipY = false for glTF UVs!)
-      const specTex = texLoader.load(SPEC_FILES[key]);
-      specTex.flipY = false;
-      specTex.anisotropy = 2;
-
-      templates[key] = {
-        scene: gltf.scene,
-        clips,
-        baseMat,
-        specTex,
-        redKnightMap: key === 'knight' ? redKnightMap : null,
-        normScale,
-        yOffset,
-        invBindQ,
-        gripSockQ,
-        matCache: {},
-      };
       loaded++;
-      onProgress?.(loaded / entries.length);
+      onProgress?.((loaded / (entries.length + 1)));
+      return [key, gltf];
     })
   );
+
+  const studioBank = await studioBankPromise;
+  onProgress?.(1.0);
+
+  for (const [key, gltf] of rawLoaded) {
+    gltf.scene.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(gltf.scene);
+    const h = Math.max(0.5, box.max.y - box.min.y);
+    const normScale = 1.78 / h;
+    const yOffset = -box.min.y * normScale;
+
+    let baseMat = null;
+    gltf.scene.traverse((o) => {
+      if (o.isSkinnedMesh) {
+        o.castShadow = false;
+        o.receiveShadow = false;
+        o.geometry.computeBoundingSphere();
+        if (o.geometry.boundingSphere) o.geometry.boundingSphere.radius *= 1.65;
+        if (!baseMat) baseMat = o.material;
+      }
+    });
+
+    const clips = {};
+    for (const clip of gltf.animations || []) {
+      const n = clip.name.toLowerCase();
+      if (n.includes('run')) clips.run = clip;
+      else if (n.includes('walk')) clips.walk = clip;
+    }
+
+    const bindBones = _collectBones(gltf.scene);
+    // Compile all 13 retargeted CC0 studio combat animations directly onto this model's skeleton!
+    const studioClips = _buildRetargetedStudioClips(gltf.scene, bindBones, studioBank);
+    Object.assign(clips, studioClips);
+
+    const invBindQ = {};
+    for (const bName of ['LeftForeArm', 'Head', 'Spine02']) {
+      if (bindBones[bName]) {
+        invBindQ[bName] = getWorldQuatRelativeTo(bindBones[bName], gltf.scene).invert();
+      }
+    }
+
+    // Compute exact anatomical palm-grip socket orientations for BOTH hands!
+    const gripSockQ = {};
+    if (bindBones.RightForeArm && bindBones.RightHand) {
+      gripSockQ.RightHand = _computeAnatomicalHandSocketQ(bindBones.RightForeArm, bindBones.RightHand, gltf.scene);
+    }
+    if (bindBones.LeftForeArm && bindBones.LeftHand) {
+      gripSockQ.LeftHand = _computeAnatomicalHandSocketQ(bindBones.LeftForeArm, bindBones.LeftHand, gltf.scene);
+    }
+
+    // Load pixel-accurate SpecularMap baked from raw 2048px metallicRoughness (flipY = false for glTF UVs!)
+    const specTex = texLoader.load(SPEC_FILES[key]);
+    specTex.flipY = false;
+    specTex.anisotropy = 2;
+
+    templates[key] = {
+      scene: gltf.scene,
+      clips,
+      hasStudioAnims: Boolean(studioClips.idle_shield && studioClips.slash_a),
+      baseMat,
+      specTex,
+      redKnightMap: key === 'knight' ? redKnightMap : null,
+      normScale,
+      yOffset,
+      invBindQ,
+      gripSockQ,
+      matCache: {},
+    };
+  }
 
   return templates;
 }
@@ -544,13 +720,96 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
     halberdUpperGrip,
   });
 
+  const hasStudio = Boolean(tmpl.hasStudioAnims);
+  const isPolearm = role === 'halberd' || (isHero && !hasShield && role !== 'ranged');
   const mixer = new THREE.AnimationMixer(model);
-  const runAction = tmpl.clips.run ? mixer.clipAction(tmpl.clips.run) : null;
-  if (runAction) { runAction.play(); runAction.setEffectiveWeight(1); }
-  mixer.update(Math.random() * 1.4);
+
+  // Bind native retargeted studio AnimationActions (zero per-frame GC!)
+  const actions = {};
+  for (const [k, clip] of Object.entries(tmpl.clips)) {
+    actions[k] = mixer.clipAction(clip);
+  }
+
+  let activeBaseKey = null;
+  let activeBaseAction = null;
+  let activeOneShotKey = null;
+  let activeOneShot = null;
+  let oneShotRem = 0;
+  let swingCount = uid;
+  let prevSwingVal = 0;
+  let studioDeathStarted = false;
+  let studioDeathElapsed = 0;
+
+  function _setBaseLoop(key, timeScale = 1.0, fadeSec = 0.18) {
+    const act = actions[key];
+    if (!act) return;
+    if (activeBaseKey === key && activeBaseAction === act) {
+      act.setEffectiveTimeScale(timeScale);
+      return;
+    }
+    act.reset();
+    act.setLoop(THREE.LoopRepeat, Infinity);
+    act.setEffectiveTimeScale(timeScale);
+    act.setEffectiveWeight(1);
+    act.play();
+    if (activeBaseAction && activeBaseAction !== act && !activeOneShot) {
+      act.crossFadeFrom(activeBaseAction, fadeSec, false);
+    } else if (activeBaseAction && activeBaseAction !== act) {
+      activeBaseAction.stop();
+    }
+    activeBaseKey = key;
+    activeBaseAction = act;
+  }
+
+  function _playOneShot(key, timeScale = 1.15, fadeIn = 0.09) {
+    const act = actions[key];
+    if (!act || !hasStudio) return false;
+    if (activeOneShot && activeOneShot !== act) {
+      activeOneShot.fadeOut(0.08);
+    }
+    act.reset();
+    act.setLoop(THREE.LoopOnce, 1);
+    act.clampWhenFinished = true;
+    act.setEffectiveTimeScale(timeScale);
+    act.setEffectiveWeight(1);
+    act.play();
+    if (activeBaseAction) {
+      act.crossFadeFrom(activeBaseAction, fadeIn, false);
+    }
+    activeOneShot = act;
+    activeOneShotKey = key;
+    oneShotRem = Math.max(0.18, act.getClip().duration / timeScale);
+    return true;
+  }
+
+  // Start warriors on staggered studio combat/sprint phase so troops never move in unison!
+  if (hasStudio && role !== 'ranged') {
+    const initKey = hasShield ? 'idle_shield' : 'idle_combat';
+    _setBaseLoop(initKey, 0.92 + (uid % 5) * 0.04, 0.01);
+    mixer.update(Math.random() * 2.1);
+  } else if (actions.run) {
+    _setBaseLoop('run', 1.18, 0.01);
+    mixer.update(Math.random() * 1.4);
+  }
 
   let animTick = Math.floor(Math.random() * 2);
   let simTime = Math.random() * 6.28;
+
+  function triggerMeleeSwing() {
+    if (!hasStudio || role === 'ranged') return;
+    swingCount++;
+    if (isPolearm) {
+      const k = swingCount % 3 === 0 ? 'slash_heavy' : 'chop_heavy';
+      _playOneShot(k, k === 'chop_heavy' ? 1.32 : 1.45, 0.08);
+    } else if (type === 'berserker') {
+      const k = swingCount % 2 === 0 ? 'chop_heavy' : 'slash_heavy';
+      _playOneShot(k, 1.38, 0.08);
+    } else {
+      const pool = ['slash_a', 'slash_b', 'slash_heavy'];
+      const k = pool[swingCount % pool.length];
+      _playOneShot(k, k === 'slash_heavy' ? 1.55 : 1.12, 0.08);
+    }
+  }
 
   function updateRig(dt, {
     mode = 'idle',
@@ -572,16 +831,73 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
 
     simTime += stepDt;
 
-    if (mode === 'run') {
-      if (runAction) { runAction.setEffectiveWeight(1); runAction.setEffectiveTimeScale(1.18); }
-      mixer.update(stepDt);
+    // Auto-trigger studio attack clip when swingAnim spikes on melee units!
+    if (swingAnim > 0.82 && prevSwingVal <= 0.82 && mode !== 'climb' && role !== 'ranged') {
+      triggerMeleeSwing();
     }
+    prevSwingVal = swingAnim;
 
     if (cloakMesh) {
       const baseTilt = mode === 'climb' ? -0.34 : mode === 'run' ? 0.28 : 0.14;
       cloakMesh.rotation.x = baseTilt + Math.sin(simTime * 3.4 + combatAnim.phaseSeed) * 0.05;
     }
 
+    // 1. Dedicated Analytical 2-Bone IK for Archery, Siege Crossbow & Ladder Climbing (millimeter bowstring/rung precision!)
+    if (mode === 'climb' || role === 'ranged') {
+      combatAnim.updateAlive(stepDt, {
+        mode,
+        swingAnim,
+        drawProgress,
+        releaseRecoil,
+        aimPitch,
+        climbPhase,
+        shieldUp,
+        blocked,
+        time: simTime,
+      });
+      return;
+    }
+
+    // 2. Hybrid Studio AnimationMixer + Analytical IK Weapon/Shield Precision Overlay for ALL Melee & Sprinting Troops!
+    if (hasStudio) {
+      const desiredBase = mode === 'run'
+        ? (actions.sprint ? 'sprint' : 'run')
+        : (shieldUp ? 'idle_shield' : 'idle_combat');
+      const baseRate = mode === 'run' ? (1.06 + (uid % 4) * 0.04) : (0.94 + (uid % 5) * 0.03);
+      _setBaseLoop(desiredBase, baseRate, 0.18);
+
+      // Return cleanly from one-shot attack / block / hit reaction back to base combat stance
+      if (activeOneShot) {
+        oneShotRem -= stepDt;
+        if (oneShotRem <= 0.14) {
+          if (activeBaseAction) {
+            activeBaseAction.enabled = true;
+            activeBaseAction.reset().setEffectiveWeight(1).play();
+            activeBaseAction.crossFadeFrom(activeOneShot, 0.16, false);
+          } else {
+            activeOneShot.fadeOut(0.14);
+          }
+          activeOneShot = null;
+          activeOneShotKey = null;
+          oneShotRem = 0;
+        }
+      }
+
+      mixer.update(stepDt);
+      combatAnim.applyStudioOverlay(stepDt, {
+        mode,
+        shieldUp,
+        swingAnim,
+        isBlocking: activeOneShotKey === 'shield_block',
+      });
+      return;
+    }
+
+    // Fallback if studio_anims.bin wasn't loaded
+    if (mode === 'run' && actions.run) {
+      _setBaseLoop('run', 1.18, 0.1);
+      mixer.update(stepDt);
+    }
     combatAnim.updateAlive(stepDt, {
       mode,
       swingAnim,
@@ -595,10 +911,31 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
     });
   }
 
-  function updateDeath(dt, settled) {
+  function updateDeath(dt, settled, useStudioGroundDeath = false) {
     if (bowRig) bowRig.updateBow(0, false);
     if (crossbowRig) crossbowRig.updateCrossbow(0, false);
     shadowDecal.visible = false;
+
+    // Play REAL STUDIO full-body Death01 collapse on flat ground / castle ramparts!
+    if (useStudioGroundDeath && hasStudio && actions.death_fall) {
+      const act = actions.death_fall;
+      const rate = 1.15;
+      if (!studioDeathStarted) {
+        studioDeathStarted = true;
+        studioDeathElapsed = 0;
+        mixer.stopAllAction();
+        act.reset();
+        act.setLoop(THREE.LoopOnce, 1);
+        act.clampWhenFinished = true;
+        act.setEffectiveTimeScale(rate);
+        act.setEffectiveWeight(1);
+        act.play();
+      }
+      studioDeathElapsed += dt;
+      mixer.update(dt);
+      return studioDeathElapsed < act.getClip().duration / rate + 0.05;
+    }
+
     return combatAnim.updateDeath(dt, settled);
   }
 
@@ -612,10 +949,25 @@ export function createHumanWarrior(charLib, assets, { side, kind = '', type = ''
     torso: backSock || root,
     shieldMesh,
     shadowDecal,
-    triggerHeadSnap() { combatAnim.triggerStagger(true); },
-    triggerStagger(isHead = false) { combatAnim.triggerStagger(isHead); },
-    triggerShieldBlock() { combatAnim.triggerShieldBlock(); },
+    triggerHeadSnap() {
+      combatAnim.triggerStagger(true);
+      if (hasStudio && role !== 'ranged' && !activeOneShot) _playOneShot('hit_head', 1.25, 0.06);
+    },
+    triggerStagger(isHead = false) {
+      combatAnim.triggerStagger(isHead);
+      if (hasStudio && role !== 'ranged' && !activeOneShot) {
+        _playOneShot(isHead ? 'hit_head' : 'hit_chest', 1.22, 0.06);
+      }
+    },
+    triggerShieldBlock() {
+      combatAnim.triggerShieldBlock();
+      if (hasStudio && role !== 'ranged' && activeOneShotKey !== 'shield_block') {
+        _playOneShot('shield_block', 1.55, 0.06);
+      }
+    },
+    triggerMeleeSwing,
     updateRig,
     updateDeath,
   };
 }
+

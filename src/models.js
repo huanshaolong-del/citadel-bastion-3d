@@ -192,6 +192,34 @@ function createArterialDropGeo() {
   return geo;
 }
 
+function createSlashArcGeo() {
+  // Tapered crescent blade-wind arc ribbon in XZ plane (subtle Warband / Bannerlord steel cleave motion blur!)
+  const segs = 14;
+  const startA = -1.05;
+  const endA = 0.95;
+  const pos = [];
+  const idx = [];
+  for (let i = 0; i <= segs; i++) {
+    const u = i / segs;
+    const ang = startA + (endA - startA) * u;
+    const width = Math.sin(u * Math.PI) * 0.42;
+    const rOut = 1.25;
+    const rIn = rOut - width;
+    const ca = Math.cos(ang), sa = Math.sin(ang);
+    pos.push(sa * rIn, 0, ca * rIn);
+    pos.push(sa * rOut, 0, ca * rOut);
+    if (i < segs) {
+      const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+      idx.push(a, b, c, b, d, c);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
 // ==================== ASSET CREATION ====================
 
 export function createAssets() {
@@ -210,6 +238,7 @@ export function createAssets() {
   const woodSingleNorm = loadRepeatTex(loader, './textures/wood_normal.webp', 1, 1, false);
 
   const groundMap = loadRepeatTex(loader, './textures/ground.webp', 26, 26, true);
+  const groundNorm = loadRepeatTex(loader, './textures/ground_normal.webp', 26, 26, false);
 
   const steelMap = loadRepeatTex(loader, './textures/steel.webp', 1.5, 1.5, true);
   const steelNorm = loadRepeatTex(loader, './textures/steel_normal.webp', 1.5, 1.5, false);
@@ -229,8 +258,14 @@ export function createAssets() {
   const bloodTex = loadSingleTex(loader, './textures/blood_mist.webp', true);
   const shadowBlobTex = loadSingleTex(loader, './textures/shadow_blob.webp', false);
 
-  // Break up distant ground tiling with organic world-space macro soil/grass tonal variation!
-  const groundMat = new THREE.MeshLambertMaterial({ map: groundMap });
+  // Photoscanned Poly Haven mud + gravel with real tangent normal map + world-space macro tonal variation!
+  const groundMat = new THREE.MeshPhongMaterial({
+    map: groundMap,
+    normalMap: groundNorm,
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    specular: 0x261f18,
+    shininess: 8,
+  });
   groundMat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPosG;')
@@ -380,6 +415,26 @@ export function createAssets() {
       (op) => new THREE.SpriteMaterial({ map: bloodTex, transparent: true, depthWrite: false, opacity: op })
     ),
     bloodDrop: new THREE.MeshPhongMaterial({ color: 0x5c0303, specular: 0xaa2424, shininess: 64 }),
+    bloodDecal: new THREE.MeshBasicMaterial({
+      map: bloodTex,
+      color: 0x5e0a0a,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    }),
+    slashTrails: [0.46, 0.34, 0.22, 0.12, 0.05].map(
+      (op) => new THREE.MeshBasicMaterial({
+        color: 0xe6eef6,
+        transparent: true,
+        opacity: op,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    ),
+    sparkHot: new THREE.MeshBasicMaterial({ color: 0xfff5c0 }),
+    sparkAmber: new THREE.MeshBasicMaterial({ color: 0xffa634 }),
     fireCore: new THREE.MeshBasicMaterial({ color: 0xffb444 }),
     fireGlow: new THREE.MeshBasicMaterial({ color: 0xff5a12, transparent: true, opacity: 0.42, depthWrite: false }),
     emberMat: new THREE.MeshBasicMaterial({ color: 0xff9d3a }),
@@ -406,15 +461,19 @@ export function createAssets() {
     arrowHead: new THREE.ConeGeometry(0.026, 0.135, 4),
     arrowFletch: createFeatherFletchGeo(),
     bloodDrop: createArterialDropGeo(),
+    bloodDecal: new THREE.PlaneGeometry(1.15, 1.15),
+    slashArc: createSlashArcGeo(),
+    sparkShard: new THREE.BoxGeometry(0.016, 0.016, 0.14),
     shadowDisc: new THREE.PlaneGeometry(1.05, 1.05),
   };
 
-  // Pre-orient arrow & shadow geometries
+  // Pre-orient arrow, blood decal & shadow geometries
   geos.arrowShaft.rotateX(Math.PI * 0.5);
   geos.arrowHead.rotateX(Math.PI * 0.5);
   geos.arrowHead.translate(0, 0, 0.52);
   geos.arrowFletch.rotateX(Math.PI * 0.5);
   geos.shadowDisc.rotateX(-Math.PI * 0.5);
+  geos.bloodDecal.rotateX(-Math.PI * 0.5);
 
   return { mats, geos, bloodTex, skyTex, skyReflectTex };
 }

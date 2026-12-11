@@ -46,16 +46,50 @@ function addReverb(buf, sr, decay) {
   return buf;
 }
 
+const REAL_FOLEY_MANIFEST = {
+  bow_draw:     ['./audio/bow_draw_0.mp3', './audio/bow_draw_1.mp3'],
+  bow_strain:   ['./audio/bow_strain_0.mp3'],
+  arrow_nock:   ['./audio/arrow_nock_0.mp3', './audio/arrow_nock_1.mp3'],
+  bow_release:  ['./audio/bow_release_0.mp3', './audio/bow_release_1.mp3', './audio/bow_release_2.mp3'],
+  headshot:     ['./audio/headshot_0.mp3', './audio/headshot_1.mp3', './audio/headshot_2.mp3'],
+  flesh_hit:    ['./audio/flesh_hit_0.mp3', './audio/flesh_hit_1.mp3', './audio/flesh_hit_2.mp3'],
+  shield_thunk: ['./audio/shield_thunk_0.mp3', './audio/shield_thunk_1.mp3', './audio/shield_thunk_2.mp3'],
+  sword_clash:  ['./audio/sword_clash_0.mp3', './audio/sword_clash_1.mp3', './audio/sword_clash_2.mp3', './audio/sword_clash_3.mp3'],
+  sword_swing:  ['./audio/sword_swing_0.mp3', './audio/sword_swing_1.mp3', './audio/sword_swing_2.mp3'],
+  warhorn:      ['./audio/warhorn_0.mp3'],
+};
+
 export class MedievalFoleyAudio {
   constructor() {
     this.ctx = null;
     this.master = null;
     this.buffers = {};
+    this._rawCache = {};
+    this._preloading = false;
+    this._realDecoded = false;
     this.ready = false;
     this.muted = false;
-    this.volume = 0.62;
+    this.volume = 0.68;
     this.ambienceNode = null;
     this.lastPlayed = {};
+  }
+
+  /**
+   * Non-blocking pre-fetch of 25 real recorded CC0 medieval Foley MP3s (~126 KB total)
+   * so AudioContext decoding finishes almost instantaneously on first click.
+   */
+  preload() {
+    if (this._preloading) return;
+    this._preloading = true;
+    for (const urls of Object.values(REAL_FOLEY_MANIFEST)) {
+      for (const url of urls) {
+        if (!this._rawCache[url]) {
+          this._rawCache[url] = fetch(url)
+            .then((r) => (r.ok ? r.arrayBuffer() : null))
+            .catch(() => null);
+        }
+      }
+    }
   }
 
   unlock() {
@@ -72,7 +106,34 @@ export class MedievalFoleyAudio {
       this.ready = true;
       this._bakeAll();
       this._startAmbience();
+      this._loadRealFoley();
     }
+  }
+
+  async _loadRealFoley() {
+    if (this._realDecoded || !this.ctx) return;
+    this._realDecoded = true;
+    this.preload();
+
+    const entries = Object.entries(REAL_FOLEY_MANIFEST);
+    await Promise.all(
+      entries.map(async ([key, urls]) => {
+        const decoded = [];
+        for (const url of urls) {
+          try {
+            const raw = await this._rawCache[url];
+            if (!raw) continue;
+            const buf = await this.ctx.decodeAudioData(raw.slice(0));
+            if (buf && buf.duration > 0.02) decoded.push(buf);
+          } catch (_) {
+            // Keep procedural fallback seamlessly if any individual clip fails
+          }
+        }
+        if (decoded.length > 0) {
+          this.buffers[key] = decoded;
+        }
+      })
+    );
   }
 
   _toBuf(arr, sr) {

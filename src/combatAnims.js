@@ -842,11 +842,60 @@ export function createCombatAnimator(model, bones, opts = {}) {
     return settleBlend < 1;
   }
 
+  /**
+   * Hybrid Precision IK Overlay layered right ON TOP of real studio AnimationMixer playback!
+   * - 2-Handed Halberds: welds LeftHand palm millimeter-exact onto the oak pole through idle & TreeChopping chops!
+   * - Shield-Wall Fighters: keeps the curved oak war-shield facing cleanly outward toward the breach!
+   * - Sprinting Attackers: keeps shield raised and blade angled safely forward during Sprint_Loop!
+   */
+  function applyStudioOverlay(dt, { mode = 'idle', shieldUp = false, swingAnim = 0, isBlocking = false } = {}) {
+    const isPolearm = role === 'halberd' || (isHero && !shieldUp && role !== 'ranged');
+
+    if (mode === 'run') {
+      _poseRunOverlay(swingAnim, shieldUp);
+      _applyStagger(dt);
+      return;
+    }
+
+    if (isPolearm && halberdUpperGrip) {
+      // Lock LeftHand onto 2.2m oak halberd shaft while studio mocap drives torso, hips, legs & right arm!
+      getPosInModel(bones.LeftArm, model, _vShL);
+      getPosInModel(halberdUpperGrip, model, _vAnchor);
+      _vPolePos.copy(_vShL).add(_vUp.set(0.45, -0.35, -0.10));
+      solveTwoBoneIK(bones.LeftArm, bones.LeftForeArm, leftHandSock || bones.LeftHand, _vAnchor, _vPolePos, model);
+      _applyStagger(dt);
+      return;
+    }
+
+    if (shieldUp && leftHandSock && bones.LeftHand) {
+      const blk = shieldBlock * shieldBlock;
+      // During studio idle_shield & sword slashes, ensure the shield face protects forward (+Z) rather than sideways!
+      if (swingAnim > 0.08 && !isBlocking) {
+        // Keep shield braced tightly across left chest even when right arm cleaves through studio slash_a/b
+        getPosInModel(bones.LeftArm, model, _vShL);
+        _vTarget.set(
+          _vShL.x - armLenL * 0.10,
+          _vShL.y - armLenL * (0.30 - blk * 0.12),
+          _vShL.z + armLenL * (0.54 - blk * 0.16)
+        );
+        _vPolePos.copy(_vShL).add(_vUp.set(0.55, -0.42, -0.20));
+        solveTwoBoneIK(bones.LeftArm, bones.LeftForeArm, bones.LeftHand, _vTarget, _vPolePos, model);
+      }
+      _vAim.set(0.16 + blk * 0.14, 0.02 + blk * 0.16, 0.98).normalize();
+      _vUp.set(0, 1, 0);
+      alignHandSocket(bones.LeftHand, leftHandSock, _vAim, _vUp, model, 0.94);
+    }
+
+    _applyStagger(dt);
+  }
+
   return {
     phaseSeed,
     triggerStagger,
     triggerShieldBlock,
+    applyStudioOverlay,
     updateAlive,
     updateDeath,
   };
 }
+

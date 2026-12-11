@@ -54,10 +54,11 @@ function flashHitMarker(kind) {
 }
 
 async function boot() {
+  audio.preload();
   const charLib = await loadCharacterLibrary((p) => {
     const pct = Math.round(p * 100);
     if (loadingBar) loadingBar.style.width = `${Math.max(10, pct)}%`;
-    if (loadingText) loadingText.textContent = `正在加载 3D 真人骨骼战士模型 (${pct}%)...`;
+    if (loadingText) loadingText.textContent = `正在加载 3D 骨骼模型与动作库 (${pct}%)...`;
   });
 
   const game = new Siege3DGame(canvas, audio, charLib, {

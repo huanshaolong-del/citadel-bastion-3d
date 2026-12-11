@@ -1,0 +1,186 @@
+{
+  "version": 1,
+  "bones": [
+    "Hips",
+    "Spine02",
+    "Spine01",
+    "Spine",
+    "neck",
+    "Head",
+    "LeftShoulder",
+    "LeftArm",
+    "LeftForeArm",
+    "LeftHand",
+    "RightShoulder",
+    "RightArm",
+    "RightForeArm",
+    "RightHand",
+    "LeftUpLeg",
+    "LeftLeg",
+    "LeftFoot",
+    "RightUpLeg",
+    "RightLeg",
+    "RightFoot"
+  ],
+  "limbChild": {
+    "LeftArm": "LeftForeArm",
+    "LeftForeArm": "LeftHand",
+    "RightArm": "RightForeArm",
+    "RightForeArm": "RightHand",
+    "LeftUpLeg": "LeftLeg",
+    "LeftLeg": "LeftFoot",
+    "RightUpLeg": "RightLeg",
+    "RightLeg": "RightFoot"
+  },
+  "srcBindDir": {
+    "LeftArm": [
+      0.99985,
+      0,
+      -0.01713
+    ],
+    "LeftForeArm": [
+      0.99985,
+      0,
+      0.01724
+    ],
+    "RightArm": [
+      -0.99985,
+      0,
+      -0.01713
+    ],
+    "RightForeArm": [
+      -0.99985,
+      0,
+      0.01724
+    ],
+    "LeftUpLeg": [
+      0,
+      -0.99998,
+      -0.00699
+    ],
+    "LeftLeg": [
+      0,
+      -0.99679,
+      -0.0801
+    ],
+    "RightUpLeg": [
+      0,
+      -0.99998,
+      -0.00699
+    ],
+    "RightLeg": [
+      0,
+      -0.99679,
+      -0.0801
+    ]
+  },
+  "strideI16": 83,
+  "hipsScale": 4096,
+  "quatScale": 32767,
+  "clips": [
+    {
+      "id": "idle_combat",
+      "duration": 1.6667,
+      "fps": 20,
+      "frames": 34,
+      "loop": true,
+      "i16Offset": 0
+    },
+    {
+      "id": "idle_shield",
+      "duration": 2.5,
+      "fps": 20,
+      "frames": 51,
+      "loop": true,
+      "i16Offset": 2822
+    },
+    {
+      "id": "sprint",
+      "duration": 0.6667,
+      "fps": 24,
+      "frames": 17,
+      "loop": true,
+      "i16Offset": 7055
+    },
+    {
+      "id": "jog",
+      "duration": 0.9167,
+      "fps": 20,
+      "frames": 19,
+      "loop": true,
+      "i16Offset": 8466
+    },
+    {
+      "id": "slash_a",
+      "duration": 0.4333,
+      "fps": 24,
+      "frames": 11,
+      "loop": false,
+      "i16Offset": 10043
+    },
+    {
+      "id": "slash_b",
+      "duration": 0.5333,
+      "fps": 24,
+      "frames": 14,
+      "loop": false,
+      "i16Offset": 10956
+    },
+    {
+      "id": "slash_heavy",
+      "duration": 1.5,
+      "fps": 24,
+      "frames": 37,
+      "loop": false,
+      "i16Offset": 12118
+    },
+    {
+      "id": "chop_heavy",
+      "duration": 0.9667,
+      "fps": 24,
+      "frames": 24,
+      "loop": false,
+      "i16Offset": 15189
+    },
+    {
+      "id": "shield_block",
+      "duration": 1.2333,
+      "fps": 24,
+      "frames": 31,
+      "loop": false,
+      "i16Offset": 17181
+    },
+    {
+      "id": "hit_chest",
+      "duration": 0.3333,
+      "fps": 24,
+      "frames": 9,
+      "loop": false,
+      "i16Offset": 19754
+    },
+    {
+      "id": "hit_head",
+      "duration": 0.4167,
+      "fps": 24,
+      "frames": 11,
+      "loop": false,
+      "i16Offset": 20501
+    },
+    {
+      "id": "hit_knockback",
+      "duration": 0.8333,
+      "fps": 24,
+      "frames": 21,
+      "loop": false,
+      "i16Offset": 21414
+    },
+    {
+      "id": "death_fall",
+      "duration": 2.375,
+      "fps": 20,
+      "frames": 49,
+      "loop": false,
+      "i16Offset": 23157
+    }
+  ]
+}

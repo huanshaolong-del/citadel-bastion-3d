@@ -1,4 +1,7 @@
 node_modules/
 dist/
 raw_models/
+raw_animations/
+raw_audio/
+raw_textures/
 .DS_Store

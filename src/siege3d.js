@@ -136,6 +136,9 @@ export class Siege3DGame {
     this.stuckWorldArrows = [];
     this.bloodParticles = [];
     this.bloodSprites = [];
+    this.bloodDecals = [];
+    this.slashTrails = [];
+    this.sparkParticles = [];
     this.fireParticles = [];
 
     // Temp vectors to minimize GC churn
@@ -333,6 +336,12 @@ export class Siege3DGame {
     this.arrows = [];
     for (const sa of this.stuckWorldArrows) this.scene.remove(sa);
     this.stuckWorldArrows = [];
+    for (const bd of this.bloodDecals) this.scene.remove(bd);
+    this.bloodDecals = [];
+    for (const st of this.slashTrails) this.scene.remove(st.mesh);
+    this.slashTrails = [];
+    for (const sp of this.sparkParticles) this.scene.remove(sp.mesh);
+    this.sparkParticles = [];
 
     if (mode === 'campaign') {
       this.enemiesTotalCampaign = 3000;
@@ -663,6 +672,58 @@ export class Siege3DGame {
     }
   }
 
+  _spawnSlashTrail(x, y, z, yaw, isHeavy = false) {
+    if (this.slashTrails.length > 22) return;
+    const m = new THREE.Mesh(this.assets.geos.slashArc, this.assets.mats.slashTrails[0]);
+    m.position.set(x, y + (isHeavy ? 1.42 : 1.18), z);
+    m.rotation.order = 'YXZ';
+    m.rotation.y = yaw + rand(-0.25, 0.25);
+    m.rotation.z = isHeavy ? rand(1.15, 1.48) : rand(-0.55, 0.65);
+    m.rotation.x = rand(-0.22, 0.22);
+    const sc = isHeavy ? 1.38 : 0.92;
+    m.scale.set(sc, sc, sc);
+    this.scene.add(m);
+    this.slashTrails.push({
+      mesh: m,
+      life: isHeavy ? 0.24 : 0.19,
+      maxLife: isHeavy ? 0.24 : 0.19,
+      spin: (Math.random() < 0.5 ? 1 : -1) * (isHeavy ? 4.2 : 6.4),
+    });
+  }
+
+  _spawnClashSparks(worldPos, count = 9) {
+    for (let i = 0; i < count; i++) {
+      if (this.sparkParticles.length > 90) break;
+      const m = new THREE.Mesh(
+        this.assets.geos.sparkShard,
+        i % 2 === 0 ? this.assets.mats.sparkHot : this.assets.mats.sparkAmber
+      );
+      m.position.copy(worldPos);
+      const vel = new THREE.Vector3(rand(-4.2, 4.2), rand(1.6, 5.4), rand(-4.2, 4.2));
+      m.lookAt(worldPos.x + vel.x, worldPos.y + vel.y, worldPos.z + vel.z);
+      this.scene.add(m);
+      this.sparkParticles.push({
+        mesh: m,
+        vel,
+        life: rand(0.18, 0.38),
+      });
+    }
+  }
+
+  _spawnBloodDecal(x, y, z, size = 1.0) {
+    const m = new THREE.Mesh(this.assets.geos.bloodDecal, this.assets.mats.bloodDecal);
+    m.position.set(x + rand(-0.25, 0.25), y + 0.035, z + rand(-0.25, 0.25));
+    m.rotation.y = Math.random() * Math.PI * 2;
+    const s = size * rand(0.75, 1.35);
+    m.scale.set(s, 1, s * rand(0.85, 1.18));
+    this.scene.add(m);
+    this.bloodDecals.push(m);
+    if (this.bloodDecals.length > 36) {
+      const old = this.bloodDecals.shift();
+      this.scene.remove(old);
+    }
+  }
+
   _stickArrowIntoObject(parentObj, worldPos, arrowVel, isPlayer) {
     const stuck = createArrowMesh(this.assets, { isPlayer, fromDefender: true });
     // Convert world impact pos & direction into parent's local coordinates!
@@ -704,8 +765,11 @@ export class Siege3DGame {
     const camDist = hitPos.distanceTo(this.camera.position);
     const pan = clamp((hitPos.x - this.camera.position.x) / 20, -0.85, 0.85);
 
-    // Blood explosion!
+    // Blood explosion + metallic sparks when striking heavy plate or steel helms!
     this._spawnBloodExplosion(hitPos, arrowVel, isHead);
+    if (meta.isMelee || (isHead && e.armor >= 14)) {
+      this._spawnClashSparks(hitPos, meta.isMelee ? 9 : 6);
+    }
 
     // Physically snap head/torso back & embed arrow into head/torso bone sockets!
     e.rig.triggerStagger?.(isHead);
@@ -746,23 +810,42 @@ export class Siege3DGame {
       // Gritty Battlefield Death Grunt!
       this.audio.play('grunt', { gain: isHead ? 0.62 : 0.44, dist: camDist, pan, minGapMs: 140 });
 
-      // Launch into realistic 3D tumbling fall off the 10-meter siege ladder!
-      const knock = arrowVel.clone().normalize();
-      const fallVel = new THREE.Vector3(
-        knock.x * 2.4 + rand(-1.3, 1.3),
-        e.y > 0.6 ? rand(1.2, 3.2) : rand(0.6, 1.4),
-        Math.max(1.8, knock.z * 2.6 + (e.state === 'climbing' ? 3.2 : 0.8))
-      );
-
-      this.corpses.push({
-        rig: e.rig,
-        pos: new THREE.Vector3(e.x, e.y, e.z),
-        vel: fallVel,
-        rot: new THREE.Vector3(e.rig.root.rotation.x, e.rig.root.rotation.y, e.rig.root.rotation.z),
-        angVel: new THREE.Vector3(rand(2.8, 6.2), rand(-3.5, 3.5), rand(-4.0, 4.0)),
-        settled: false,
-        poseFrozen: false,
-      });
+      // Enemies slain on flat siege mud or castle rampart play REAL STUDIO Death01 collapse!
+      // Climbers slain mid-ladder still tumble dramatically 10m down into the mud!
+      const isFlatGround = e.state !== 'climbing' && (e.y <= 0.35 || e.y >= FORTRESS.WALL_HEIGHT - 0.3);
+      if (isFlatGround) {
+        const floorY = e.y >= FORTRESS.WALL_HEIGHT - 0.3 ? FORTRESS.WALL_HEIGHT : 0.0;
+        e.rig.root.position.set(e.x, floorY, e.z);
+        e.rig.root.rotation.set(0, e.rig.root.rotation.y + rand(-0.35, 0.35), 0);
+        this._spawnBloodDecal(e.x, floorY, e.z, isHead ? 1.25 : 0.95);
+        this.corpses.push({
+          rig: e.rig,
+          pos: new THREE.Vector3(e.x, floorY, e.z),
+          vel: new THREE.Vector3(),
+          rot: new THREE.Vector3(0, e.rig.root.rotation.y, 0),
+          angVel: new THREE.Vector3(),
+          settled: true,
+          useStudioGroundDeath: true,
+          poseFrozen: false,
+        });
+      } else {
+        const knock = arrowVel.clone().normalize();
+        const fallVel = new THREE.Vector3(
+          knock.x * 2.4 + rand(-1.3, 1.3),
+          e.y > 0.6 ? rand(1.2, 3.2) : rand(0.6, 1.4),
+          Math.max(1.8, knock.z * 2.6 + (e.state === 'climbing' ? 3.2 : 0.8))
+        );
+        this.corpses.push({
+          rig: e.rig,
+          pos: new THREE.Vector3(e.x, e.y, e.z),
+          vel: fallVel,
+          rot: new THREE.Vector3(e.rig.root.rotation.x, e.rig.root.rotation.y, e.rig.root.rotation.z),
+          angVel: new THREE.Vector3(rand(2.8, 6.2), rand(-3.5, 3.5), rand(-4.0, 4.0)),
+          settled: false,
+          useStudioGroundDeath: false,
+          poseFrozen: false,
+        });
+      }
 
       if (this.corpses.length > MAX_CORPSES) {
         const old = this.corpses.shift();
@@ -1115,8 +1198,13 @@ export class Siege3DGame {
             d.swingAnim = 1.0;
             d.atkCd = d.cooldown * rand(0.85, 1.15);
 
+            const isHeavy = d.kind === 'halberd' || d.isHero;
+            this._spawnSlashTrail(d.x, d.y, d.z, d.desiredYaw, isHeavy);
+
             const camDist = Math.hypot(d.x - this.camera.position.x, d.z - this.camera.position.z);
-            this.audio.play('sword_clash', { gain: 0.42, dist: camDist, minGapMs: 110 });
+            const pan = clamp((d.x - this.camera.position.x) / 20, -0.85, 0.85);
+            this.audio.play('sword_swing', { gain: 0.28, dist: camDist, pan, minGapMs: 120 });
+            this.audio.play('sword_clash', { gain: 0.44, dist: camDist, pan, minGapMs: 105 });
 
             for (const h of hits.slice(0, maxCleaves)) {
               this._damageEnemy(h.e, Math.round(d.dmg * rand(0.85, 1.15)), {
@@ -1195,6 +1283,7 @@ export class Siege3DGame {
             if (e.atkCd <= 0) {
               e.swingAnim = 1.0;
               e.atkCd = rand(1.1, 1.5);
+              this._spawnSlashTrail(e.x, e.y, e.z, Math.PI, e.boss || e.type === 'berserker');
               this._damageDefender(blocker, e.dmg);
             }
           }
@@ -1234,6 +1323,7 @@ export class Siege3DGame {
           } else if (e.atkCd <= 0) {
             e.swingAnim = 1.0;
             e.atkCd = rand(1.0, 1.4);
+            this._spawnSlashTrail(e.x, e.y, e.z, e.rig.root.rotation.y, e.boss || e.type === 'berserker');
             this._damageDefender(def, e.dmg);
           }
         }
@@ -1254,10 +1344,11 @@ export class Siege3DGame {
   }
 
   _damageDefender(d, dmg) {
-    // High shield block chance for Shield Wall (with physical shield-jolt recoil!)
+    // High shield block chance for Shield Wall (with physical shield-jolt recoil & clash sparks!)
     if (d.kind === 'shield' && Math.random() < 0.78) {
       d.rig.triggerShieldBlock?.();
-      this.audio.play('shield_thunk', { gain: 0.28, dist: Math.hypot(d.x - this.camera.position.x, d.z - this.camera.position.z), minGapMs: 120 });
+      this._spawnClashSparks(new THREE.Vector3(d.x, d.y + 1.15, d.z + 0.45), 10);
+      this.audio.play('shield_thunk', { gain: 0.34, dist: Math.hypot(d.x - this.camera.position.x, d.z - this.camera.position.z), minGapMs: 110 });
       return;
     }
     d.rig.triggerStagger?.(false);
@@ -1376,7 +1467,7 @@ export class Siege3DGame {
   }
 
   _stepCorpsesAndParticles(dt) {
-    // Dynamic Mid-Air Ragdoll Flail -> Natural Slumped Corpse Pose!
+    // Dynamic Mid-Air Ragdoll Flail (ladder falls) + Real Studio Death01 Collapse (ground/rampart kills!)
     for (const c of this.corpses) {
       if (c.settled && c.poseFrozen) continue;
       if (!c.settled) {
@@ -1394,13 +1485,43 @@ export class Siege3DGame {
           } else {
             c.settled = true;
             c.rot.x = Math.PI * 0.5;
+            this._spawnBloodDecal(c.pos.x, 0.0, c.pos.z, 1.05);
           }
         }
         c.rig.root.position.copy(c.pos);
         c.rig.root.rotation.set(c.rot.x, c.rot.y, c.rot.z);
       }
-      if (c.rig.updateDeath && !c.rig.updateDeath(dt, c.settled)) {
+      if (c.rig.updateDeath && !c.rig.updateDeath(dt, c.settled, c.useStudioGroundDeath)) {
         c.poseFrozen = true;
+      }
+    }
+
+    // Steel Weapon Swing Arc Trails
+    const trailPool = this.assets.mats.slashTrails;
+    for (let i = this.slashTrails.length - 1; i >= 0; i--) {
+      const st = this.slashTrails[i];
+      st.life -= dt;
+      st.mesh.rotation.y += st.spin * dt;
+      const frac = clamp(st.life / st.maxLife, 0, 1);
+      const idx = Math.min(trailPool.length - 1, Math.floor((1 - frac) * trailPool.length));
+      st.mesh.material = trailPool[idx];
+      if (st.life <= 0) {
+        this.scene.remove(st.mesh);
+        this.slashTrails.splice(i, 1);
+      }
+    }
+
+    // Forged-Steel Clash Sparks
+    for (let i = this.sparkParticles.length - 1; i >= 0; i--) {
+      const sp = this.sparkParticles[i];
+      sp.life -= dt;
+      sp.mesh.position.addScaledVector(sp.vel, dt);
+      sp.vel.y -= GRAVITY * 0.85 * dt;
+      sp.mesh.lookAt(sp.mesh.position.x + sp.vel.x, sp.mesh.position.y + sp.vel.y, sp.mesh.position.z + sp.vel.z);
+      sp.mesh.scale.setScalar(clamp(sp.life * 3.8, 0.25, 1.0));
+      if (sp.life <= 0) {
+        this.scene.remove(sp.mesh);
+        this.sparkParticles.splice(i, 1);
       }
     }
 
